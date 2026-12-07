@@ -1,0 +1,39 @@
+# --- Web framework ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+
+# --- Database ---
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.1
+psycopg2-binary==2.9.12          # для sync-операций Alembic (если не используете — удалите)
+
+# --- Settings & validation ---
+pydantic==2.10.4
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+email-validator==2.2.0
+
+# --- Auth ---
+# ВАЖНО (проверено 26.11.2026):
+#   • убран passlib — он не был указан в requirements и несовместим с bcrypt 5.x;
+#     хеширование паролей теперь на прямом bcrypt (app/core/security.py);
+#   • bcrypt больше не прибит к 5.0.0: совместимы и 4.x, и 5.x;
+#   • python-jose 3.3.0 имеет CVE-2024-33663/33664 (не эксплуатируются при
+#     использовании только HS256, но лучше поставить свежую версию).
+python-jose[cryptography]>=3.3.0,<4.0.0
+bcrypt>=4.0.1,<6.0.0
+python-multipart==0.0.20
+
+# --- Cache & background tasks ---
+redis==5.2.1
+arq==0.26.1
+
+# --- Email ---
+aiosmtplib==4.0.1
+
+# --- HTTP client (для внешних API) ---
+httpx==0.28.1
+
+# --- Timezone data (обязательно на Windows для Alembic и zoneinfo) ---
+tzdata==2026.4

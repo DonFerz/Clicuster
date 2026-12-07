@@ -1,0 +1,139 @@
+Clicuster — структура проекта (обновлено 26.11.2026)
+================================================================
+
+Актуальное дерево (без venv/, .git/, __pycache__/).
+[[+]] — добавлено в ходе доведения до MVP 26.11.2026.
+[[~]] — существенно переработано 26.11.2026.
+
+Clicuster/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                    # [[+]] CI: ruff, mypy, pytest (PostgreSQL), docker build
+├── docker-compose.yml                # [[~]] воркер напоминаний, REDIS_ENABLED
+├── Dockerfile                        # multi-stage, non-root, авто-миграции
+├── .dockerignore
+├── .env.example                      # [[~]] настройки графика и уведомлений
+├── .gitignore
+├── alembic.ini
+├── alembic.ini.example
+├── pyproject.toml                    # pytest / ruff / mypy / coverage
+├── requirements.txt
+├── requirements-dev.txt
+├── README.md                         # [[~]] график, слоты, напоминания, отзыв токенов
+├── ОТЧЁТ_О_ПРОВЕРКЕ.md               # отчёт аудита (22.11.2026)
+├── ОТЧЁТ_О_РАБОТЕ_26.11.2026.md      # [[+]] отчёт о доведении до MVP
+├── LICENSE
+├── structure.txt                     # этот файл
+│
+├── alembic/
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/
+│       ├── 2026_09_28_1157-d23902251914_initial.py
+│       ├── 2026_11_22_1200-9f1c2a7b4d10_mvp_fixes.py
+│       └── 2026_11_26_1700-b7e4c9a1f2d3_mvp_schedule_tokens_reminders.py  # [[+]]
+│                                     #   график, token_version, напоминания
+├── scripts/
+│   ├── __init__.py
+│   ├── create_admin.py               # создание первого администратора
+│   ├── seed_demo.py                  # демо-данные
+│   └── docker-entrypoint.sh          # авто-применение миграций в Docker
+│
+└── app/
+    ├── __init__.py
+    ├── main.py                       # lifespan, middleware, ошибки, /health/ready
+    ├── config.py                     # [[~]] SLOT_*, DEFAULT_WORKDAY_*, NOTIFICATIONS_*, SMTP_*, TELEGRAM_*
+    ├── database.py
+    ├── redis_client.py
+    │
+    ├── models/
+    │   ├── __init__.py               # [[~]] экспорт schedule-моделей
+    │   ├── base.py
+    │   ├── mixins.py
+    │   ├── enums.py
+    │   ├── user.py                   # [[~]] token_version, telegram_chat_id
+    │   ├── salon.py                  # [[~]] timezone
+    │   ├── master.py                 # [[~]] relationships: working_hours, breaks, time_off
+    │   ├── service.py
+    │   ├── schedule.py               # [[+]] MasterWorkingHours, MasterBreak, MasterTimeOff
+    │   └── appointment.py            # [[~]] reminder_sent_at + индекс под напоминания
+    │
+    ├── schemas/
+    │   ├── __init__.py
+    │   ├── auth.py
+    │   ├── user.py
+    │   ├── salon.py                  # [[~]] timezone с проверкой IANA
+    │   ├── service.py
+    │   ├── master.py
+    │   ├── appointment.py
+    │   └── schedule.py               # [[+]] график, перерывы, отпуска, слоты
+    │
+    ├── crud/
+    │   ├── __init__.py
+    │   ├── user.py                   # [[~]] bump_token_version, set_user_active
+    │   ├── salon.py
+    │   ├── master.py                 # [[~]] seed_default_schedule при создании
+    │   ├── service.py
+    │   ├── schedule.py               # [[+]] рабочие часы, перерывы, отпуска
+    │   └── appointment.py            # [[~]] выборка «кому напомнить», пересечения
+    │
+    ├── core/
+    │   ├── __init__.py
+    │   ├── exceptions.py
+    │   ├── security.py               # [[~]] claim "ver" для отзыва токенов
+    │   ├── auth.py                   # [[~]] bump версии, logout_all_sessions
+    │   ├── rate_limit.py
+    │   ├── appointments.py           # [[~]] проверка графика при создании/переносе
+    │   └── scheduling.py             # [[+]] график, перерывы, отпуска, свободные окна
+    │
+    ├── dependencies/
+    │   ├── __init__.py
+    │   ├── auth.py                   # [[~]] проверка отзыва токена
+    │   ├── db.py
+    │   ├── pagination.py
+    │   └── redis.py
+    │
+    ├── api/
+    │   ├── __init__.py
+    │   ├── auth.py                   # [[~]] POST /auth/logout, refresh с проверкой версии
+    │   ├── users.py                  # [[~]] смена пароля → новая пара токенов
+    │   ├── salons.py
+    │   ├── services.py
+    │   ├── masters.py                # [[~]] /schedule, /time-off
+    │   └── appointments.py           # [[~]] GET /appointments/slots
+    │
+    ├── middleware/
+    │   ├── __init__.py
+    │   ├── logging.py
+    │   └── security.py
+    │
+    ├── utils/
+    │   ├── __init__.py
+    │   ├── timezone.py
+    │   ├── email.py                  # [[+]] SMTP через aiosmtplib
+    │   ├── telegram.py               # [[+]] Bot API
+    │   ├── sms.py                    # (заглушка, не входит в MVP)
+    │   └── exception_handlers.py     # (обработчики живут в app/main.py)
+    │
+    ├── tasks/
+    │   ├── __init__.py
+    │   ├── jobs.py                   # [[+]] send_due_reminders, cleanup_stale_reminders
+    │   └── worker.py                 # [[+]] ARQ-воркер с cron (был sleep-заглушкой)
+    │
+    └── tests/
+        ├── __init__.py
+        ├── conftest.py
+        ├── utils.py
+        ├── test_api/
+        │   ├── __init__.py
+        │   ├── test_auth.py
+        │   ├── test_users.py
+        │   ├── test_salons.py
+        │   ├── test_services.py
+        │   ├── test_masters.py
+        │   ├── test_appointments.py
+        │   ├── test_schedule.py      # [[+]] график, слоты, отпуска
+        │   └── test_token_revocation.py  # [[+]] отзыв токенов
+        └── test_tasks/
+            ├── __init__.py           # [[+]]
+            └── test_reminders.py     # [[+]] напоминания

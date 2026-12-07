@@ -1,0 +1,122 @@
+# ============================================================
+#  Clicuster — docker compose (dev-стек)
+#
+#  ОБНОВЛЕНО 26.11.2026 (доведение до MVP):
+#   • воркер теперь реально отправляет напоминания (ARQ + Redis cron),
+#     а не крутит пустой sleep — поэтому Redis обязателен для воркера;
+#   • миграции применяются автоматически при старте API;
+#   • БД и Redis опубликованы только на 127.0.0.1.
+# ============================================================
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clicuster_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      # dev-режим: код монтируется, uvicorn работает с --reload
+      - ./app:/app/app
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
+      - ./scripts:/app/scripts
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - clicuster_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clicuster_worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # миграции применяет api, воркеру не нужно
+      RUN_MIGRATIONS: "0"
+      # напоминания работают только при включённом Redis
+      REDIS_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+      - ./alembic.ini:/app/alembic.ini
+    command: python -m app.tasks.worker
+    networks:
+      - clicuster_net
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: clicuster_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-clicuster_db}
+    ports:
+      # Только localhost: наружу БД не торчит
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-clicuster_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - clicuster_net
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: clicuster_redis
+    restart: unless-stopped
+    ports:
+      # Только localhost
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - clicuster_net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  clicuster_net:
+    driver: bridge
