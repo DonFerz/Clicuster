@@ -32,6 +32,7 @@ from app.core.exceptions import (
     NotFoundError,
     PermissionDeniedError,
 )
+from app.core.permissions import can_manage_salon, get_salon_role
 from app.core.scheduling import (
     add_time_off,
     get_schedule,
@@ -64,7 +65,6 @@ from app.dependencies import (
     DbSession,
     PaginationDep,
 )
-from app.models.enums import UserRole
 from app.models.master import Master
 from app.models.salon import Salon
 from app.models.user import User
@@ -94,37 +94,50 @@ ServiceId = Annotated[
 
 # ─────────── Хелперы ───────────
 
-def _ensure_can_manage_salon(salon: Salon, user: User) -> None:
-    """Пускает владельца салона или админа. Иначе 403."""
-    if user.role == UserRole.ADMIN:
-        return
-    if salon.owner_id == user.id:
+async def _ensure_can_manage_salon(
+    db: AsyncSession,
+    salon: Salon,
+    user: User,
+) -> None:
+    """Пускает владельца или администратора салона. Иначе 403.
+
+    ОБНОВЛЕНО 20.12.2026: учитывает ``salon_staff`` — администратор точки
+    тоже управляет мастерами (по макету у него расширенные права).
+    """
+    role = await get_salon_role(db, user, salon)
+    if can_manage_salon(role):
         return
     raise PermissionDeniedError(
-        "Only salon owner or admin can manage masters of this salon"
+        "Only salon owner or salon admin can manage masters of this salon"
     )
 
 
-def _ensure_can_edit_master(
+async def _ensure_can_edit_master(
+    db: AsyncSession,
     master: Master,
     salon: Salon,
     user: User,
 ) -> None:
-    """Пускает владельца салона, самого мастера или админа. Иначе 403."""
-    if user.role == UserRole.ADMIN:
-        return
-    if salon.owner_id == user.id:
-        return
+    """Пускает владельца, администратора, самого мастера или админа."""
     if master.user_id == user.id:
         return
+    role = await get_salon_role(db, user, salon)
+    if can_manage_salon(role):
+        return
     raise PermissionDeniedError(
-        "Only salon owner, the master himself, or admin can edit this master"
+        "Only salon owner, salon admin, the master himself, or platform "
+        "admin can edit this master"
     )
 
 
-def _is_owner_or_admin(salon: Salon, user: User) -> bool:
-    """True, если пользователь — владелец салона или админ."""
-    return user.role == UserRole.ADMIN or salon.owner_id == user.id
+async def _is_owner_or_admin(
+    db: AsyncSession,
+    salon: Salon,
+    user: User,
+) -> bool:
+    """True, если пользователь — владелец или администратор салона."""
+    role = await get_salon_role(db, user, salon)
+    return can_manage_salon(role)
 
 
 async def _get_salon_or_404(db: AsyncSession, salon_id: int) -> Salon:
@@ -229,7 +242,7 @@ async def create_new_master(
     actor_id = current_user.id
 
     salon = await _get_salon_or_404(db, data.salon_id)
-    _ensure_can_manage_salon(salon, current_user)
+    await _ensure_can_manage_salon(db, salon, current_user)
     if not salon.is_active:
         raise ConflictError("Cannot add a master to an inactive salon")
 
@@ -293,12 +306,12 @@ async def update_existing_master(
 
     master = await _get_master_or_404(db, master_id)
     salon = await _get_salon_or_404(db, master.salon_id)
-    _ensure_can_edit_master(master, salon, current_user)
+    await _ensure_can_edit_master(db, master, salon, current_user)
 
     # Если это не owner/admin (значит, сам мастер) — запрещаем менять
     # привилегированные поля. Проверяем именно то, что клиент прислал
     # (model_fields_set), а не всё Optional-поле.
-    if not _is_owner_or_admin(salon, current_user):
+    if not await _is_owner_or_admin(db, salon, current_user):
         forbidden_fields = {"salon_id", "is_active"} & data.model_fields_set
         if forbidden_fields:
             raise PermissionDeniedError(
@@ -353,7 +366,7 @@ async def delete_existing_master(
 
     master = await _get_master_or_404(db, master_id)
     salon = await _get_salon_or_404(db, master.salon_id)
-    _ensure_can_manage_salon(salon, current_user)
+    await _ensure_can_manage_salon(db, salon, current_user)
 
     try:
         await delete_master_crud(db, master)
@@ -407,7 +420,7 @@ async def attach_service(
         )
 
     salon = await _get_salon_or_404(db, master.salon_id)
-    _ensure_can_manage_salon(salon, current_user)
+    await _ensure_can_manage_salon(db, salon, current_user)
 
     await add_service_to_master(db, master, service)
     logger.info(
@@ -442,7 +455,7 @@ async def detach_service(
         raise NotFoundError.by_id("Service", service_id)
 
     salon = await _get_salon_or_404(db, master.salon_id)
-    _ensure_can_manage_salon(salon, current_user)
+    await _ensure_can_manage_salon(db, salon, current_user)
 
     await remove_service_from_master(db, master, service)
     logger.info(
