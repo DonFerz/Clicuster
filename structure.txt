@@ -1,27 +1,31 @@
-Clicuster — структура проекта (обновлено 26.11.2026)
+Clicuster — структура проекта (обновлено 20.12.2026)
 ================================================================
 
 Актуальное дерево (без venv/, .git/, __pycache__/).
-[[+]] — добавлено в ходе доведения до MVP 26.11.2026.
-[[~]] — существенно переработано 26.11.2026.
+[[+]] — добавлено в Фазе 1 MVP (20.12.2026).
+[[~]] — изменено в Фазе 1 MVP.
 
-Clicuster/
+Clicuster mvp/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                    # [[+]] CI: ruff, mypy, pytest (PostgreSQL), docker build
-├── docker-compose.yml                # [[~]] воркер напоминаний, REDIS_ENABLED
-├── Dockerfile                        # multi-stage, non-root, авто-миграции
+│       └── ci.yml                    # CI: ruff, mypy, pytest (PostgreSQL), docker build
+├── docs/
+│   └── ARCHITECTURE.md               # [[+]] архитектура веб-приложения и статус фаз
+├── docker-compose.yml
+├── Dockerfile
 ├── .dockerignore
-├── .env.example                      # [[~]] настройки графика и уведомлений
+├── .env.example
 ├── .gitignore
 ├── alembic.ini
 ├── alembic.ini.example
-├── pyproject.toml                    # pytest / ruff / mypy / coverage
+├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
-├── README.md                         # [[~]] график, слоты, напоминания, отзыв токенов
-├── ОТЧЁТ_О_ПРОВЕРКЕ.md               # отчёт аудита (22.11.2026)
-├── ОТЧЁТ_О_РАБОТЕ_26.11.2026.md      # [[+]] отчёт о доведении до MVP
+├── README.md                         # [[~]] новые эндпоинты и роли
+├── ОТЧЁТ_О_ПРОВЕРКЕ.md               # аудит 22.11.2026
+├── ОТЧЁТ_О_РАБОТЕ_26.11.2026.md      # MVP 26.11.2026
+├── ОТЧЁТ_О_ФАЗЕ_1.md                 # [[+]] отчёт по Фазе 1
+├── ИНСТРУКЦИЯ_ЗАПУСК.md              # развёртывание на Windows
 ├── LICENSE
 ├── structure.txt                     # этот файл
 │
@@ -31,76 +35,88 @@ Clicuster/
 │   └── versions/
 │       ├── 2026_09_28_1157-d23902251914_initial.py
 │       ├── 2026_11_22_1200-9f1c2a7b4d10_mvp_fixes.py
-│       └── 2026_11_26_1700-b7e4c9a1f2d3_mvp_schedule_tokens_reminders.py  # [[+]]
-│                                     #   график, token_version, напоминания
+│       ├── 2026_11_26_1700-b7e4c9a1f2d3_mvp_schedule_tokens_reminders.py
+│       └── 2026_12_20_1200-c3a91d5e7f20_phase1_cities_staff.py  # [[+]]
+│                                     #   города, salon_staff, no_show, is_paid
 ├── scripts/
 │   ├── __init__.py
-│   ├── create_admin.py               # создание первого администратора
-│   ├── seed_demo.py                  # демо-данные
-│   └── docker-entrypoint.sh          # авто-применение миграций в Docker
+│   ├── create_admin.py
+│   ├── seed_demo.py
+│   └── docker-entrypoint.sh
 │
 └── app/
     ├── __init__.py
-    ├── main.py                       # lifespan, middleware, ошибки, /health/ready
-    ├── config.py                     # [[~]] SLOT_*, DEFAULT_WORKDAY_*, NOTIFICATIONS_*, SMTP_*, TELEGRAM_*
+    ├── main.py                       # [[~]] роутеры cities и staff
+    ├── config.py
     ├── database.py
     ├── redis_client.py
     │
     ├── models/
-    │   ├── __init__.py               # [[~]] экспорт schedule-моделей
+    │   ├── __init__.py               # [[~]] City, SalonStaff, StaffPosition
     │   ├── base.py
     │   ├── mixins.py
-    │   ├── enums.py
-    │   ├── user.py                   # [[~]] token_version, telegram_chat_id
-    │   ├── salon.py                  # [[~]] timezone
-    │   ├── master.py                 # [[~]] relationships: working_hours, breaks, time_off
+    │   ├── enums.py                  # [[~]] UserRole.STAFF, StaffPosition, NO_SHOW
+    │   ├── city.py                   # [[+]] справочник городов
+    │   ├── staff.py                  # [[+]] членство в салоне (owner/admin/master)
+    │   ├── user.py                   # [[~]] staff_memberships
+    │   ├── salon.py                  # [[~]] city_id, city, staff
+    │   ├── master.py
     │   ├── service.py
-    │   ├── schedule.py               # [[+]] MasterWorkingHours, MasterBreak, MasterTimeOff
-    │   └── appointment.py            # [[~]] reminder_sent_at + индекс под напоминания
+    │   ├── schedule.py
+    │   └── appointment.py            # [[~]] is_paid
     │
     ├── schemas/
-    │   ├── __init__.py
+    │   ├── __init__.py               # [[~]]
     │   ├── auth.py
     │   ├── user.py
-    │   ├── salon.py                  # [[~]] timezone с проверкой IANA
+    │   ├── city.py                   # [[+]]
+    │   ├── staff.py                  # [[+]] сотрудники, рабочие точки, клиенты
+    │   ├── analytics.py              # [[+]] сводка по салону
+    │   ├── salon.py                  # [[~]] city_id/city
     │   ├── service.py
     │   ├── master.py
-    │   ├── appointment.py
-    │   └── schedule.py               # [[+]] график, перерывы, отпуска, слоты
+    │   ├── appointment.py            # [[~]] is_paid
+    │   └── schedule.py               # [[~]] availability-схемы
     │
     ├── crud/
-    │   ├── __init__.py
-    │   ├── user.py                   # [[~]] bump_token_version, set_user_active
-    │   ├── salon.py
-    │   ├── master.py                 # [[~]] seed_default_schedule при создании
+    │   ├── __init__.py               # [[~]]
+    │   ├── city.py                   # [[+]]
+    │   ├── staff.py                  # [[+]] членство, клиенты салона
+    │   ├── user.py
+    │   ├── salon.py                  # [[~]] фильтры каталога, city, owner-членство
+    │   ├── master.py                 # [[~]] get_masters_for_service, staff-членство
     │   ├── service.py
-    │   ├── schedule.py               # [[+]] рабочие часы, перерывы, отпуска
-    │   └── appointment.py            # [[~]] выборка «кому напомнить», пересечения
+    │   ├── schedule.py
+    │   └── appointment.py            # [[~]] область видимости по salon_staff
     │
     ├── core/
     │   ├── __init__.py
     │   ├── exceptions.py
-    │   ├── security.py               # [[~]] claim "ver" для отзыва токенов
-    │   ├── auth.py                   # [[~]] bump версии, logout_all_sessions
+    │   ├── security.py
+    │   ├── auth.py
     │   ├── rate_limit.py
-    │   ├── appointments.py           # [[~]] проверка графика при создании/переносе
-    │   └── scheduling.py             # [[+]] график, перерывы, отпуска, свободные окна
+    │   ├── permissions.py            # [[+]] роли салона и возможности
+    │   ├── analytics.py              # [[+]] сводка (выручка, неявки, загрузка)
+    │   ├── appointments.py           # [[~]] права через salon_staff, no_show, is_paid
+    │   └── scheduling.py             # [[~]] _compute_master_slots, availability
     │
     ├── dependencies/
     │   ├── __init__.py
-    │   ├── auth.py                   # [[~]] проверка отзыва токена
+    │   ├── auth.py
     │   ├── db.py
     │   ├── pagination.py
     │   └── redis.py
     │
     ├── api/
     │   ├── __init__.py
-    │   ├── auth.py                   # [[~]] POST /auth/logout, refresh с проверкой версии
-    │   ├── users.py                  # [[~]] смена пароля → новая пара токенов
-    │   ├── salons.py
-    │   ├── services.py
-    │   ├── masters.py                # [[~]] /schedule, /time-off
-    │   └── appointments.py           # [[~]] GET /appointments/slots
+    │   ├── auth.py
+    │   ├── users.py
+    │   ├── cities.py                 # [[+]] GET /cities
+    │   ├── staff.py                  # [[+]] кабинет сотрудника
+    │   ├── salons.py                 # [[~]] фильтры каталога, availability
+    │   ├── services.py               # [[~]] права через salon_staff
+    │   ├── masters.py                # [[~]] права через salon_staff
+    │   └── appointments.py
     │
     ├── middleware/
     │   ├── __init__.py
@@ -110,20 +126,20 @@ Clicuster/
     ├── utils/
     │   ├── __init__.py
     │   ├── timezone.py
-    │   ├── email.py                  # [[+]] SMTP через aiosmtplib
-    │   ├── telegram.py               # [[+]] Bot API
-    │   ├── sms.py                    # (заглушка, не входит в MVP)
-    │   └── exception_handlers.py     # (обработчики живут в app/main.py)
+    │   ├── email.py
+    │   ├── telegram.py
+    │   ├── sms.py
+    │   └── exception_handlers.py
     │
     ├── tasks/
     │   ├── __init__.py
-    │   ├── jobs.py                   # [[+]] send_due_reminders, cleanup_stale_reminders
-    │   └── worker.py                 # [[+]] ARQ-воркер с cron (был sleep-заглушкой)
+    │   ├── jobs.py
+    │   └── worker.py
     │
     └── tests/
         ├── __init__.py
-        ├── conftest.py
-        ├── utils.py
+        ├── conftest.py               # [[~]] TRUNCATE + salon_staff
+        ├── utils.py                  # [[~]] create_staff
         ├── test_api/
         │   ├── __init__.py
         │   ├── test_auth.py
@@ -132,8 +148,11 @@ Clicuster/
         │   ├── test_services.py
         │   ├── test_masters.py
         │   ├── test_appointments.py
-        │   ├── test_schedule.py      # [[+]] график, слоты, отпуска
-        │   └── test_token_revocation.py  # [[+]] отзыв токенов
+        │   ├── test_schedule.py
+        │   ├── test_token_revocation.py
+        │   ├── test_cities.py        # [[+]] города и фильтр каталога
+        │   ├── test_staff.py         # [[+]] роли, права, клиенты, аналитика
+        │   └── test_availability.py  # [[+]] свободные окна по времени
         └── test_tasks/
-            ├── __init__.py           # [[+]]
-            └── test_reminders.py     # [[+]] напоминания
+            ├── __init__.py
+            └── test_reminders.py

@@ -5,9 +5,12 @@
 
     from app.schemas import UserMe, UserPublic, UserCreate, TokenPair
 
-АКТУАЛЬНО на 26.11.2026: добавлены новые схемы
-``AppointmentClient`` и ``UserAdminUpdate``.
+ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлены схемы города, сотрудников
+салона и аналитики.
 """
+
+# ─────────── analytics ───────────
+from app.schemas.analytics import AnalyticsSummary, MasterLoad
 
 # ─────────── appointment ───────────
 from app.schemas.appointment import (
@@ -23,6 +26,9 @@ from app.schemas.auth import (
     TokenPair,
     TokenPayload,
 )
+
+# ─────────── city ───────────
+from app.schemas.city import CityRead
 
 # ─────────── master ───────────
 from app.schemas.master import (
@@ -42,7 +48,9 @@ from app.schemas.salon import (
 
 # ─────────── schedule ───────────
 from app.schemas.schedule import (
+    AvailabilitySlot,
     BreakItem,
+    SalonAvailabilityResponse,
     ScheduleRead,
     ScheduleUpdate,
     SlotRead,
@@ -60,6 +68,16 @@ from app.schemas.service import (
     ServiceUpdate,
 )
 
+# ─────────── staff ───────────
+from app.schemas.staff import (
+    SalonClientRead,
+    StaffCreate,
+    StaffRead,
+    StaffSalonRead,
+    StaffUpdate,
+    StaffUser,
+)
+
 # ─────────── user ───────────
 from app.schemas.user import (
     AppointmentClient,
@@ -73,6 +91,9 @@ from app.schemas.user import (
 )
 
 __all__ = [
+    # analytics
+    "AnalyticsSummary",
+    "MasterLoad",
     # appointment
     "AppointmentBase",
     "AppointmentCreate",
@@ -83,6 +104,8 @@ __all__ = [
     "RefreshRequest",
     "TokenPair",
     "TokenPayload",
+    # city
+    "CityRead",
     # master
     "MasterBase",
     "MasterCreate",
@@ -94,7 +117,9 @@ __all__ = [
     "SalonRead",
     "SalonUpdate",
     # schedule
+    "AvailabilitySlot",
     "BreakItem",
+    "SalonAvailabilityResponse",
     "ScheduleRead",
     "ScheduleUpdate",
     "SlotRead",
@@ -107,6 +132,13 @@ __all__ = [
     "ServiceCreate",
     "ServiceRead",
     "ServiceUpdate",
+    # staff
+    "SalonClientRead",
+    "StaffCreate",
+    "StaffRead",
+    "StaffSalonRead",
+    "StaffUpdate",
+    "StaffUser",
     # user
     "PasswordChange",
     "UserAdminUpdate",

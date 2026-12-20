@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.crud.appointment import list_master_appointments_between
-from app.crud.master import get_master_with_services
+from app.crud.master import get_master_with_services, get_masters_for_service
 from app.crud.salon import get_salon
 from app.crud.schedule import (
     create_time_off,
@@ -37,13 +37,16 @@ from app.crud.schedule import (
     list_time_off as crud_list_time_off,
 )
 from app.crud.service import get_service
+from app.models.enums import StaffPosition
 from app.models.master import Master
 from app.models.salon import Salon
 from app.models.schedule import MasterBreak, MasterWorkingHours
 from app.models.service import Service
 from app.models.user import User
 from app.schemas.schedule import (
+    AvailabilitySlot,
     BreakItem,
+    SalonAvailabilityResponse,
     ScheduleRead,
     ScheduleUpdate,
     SlotRead,
@@ -75,18 +78,41 @@ def salon_tz(salon: Salon) -> ZoneInfo:
 
 
 def can_manage_master(master: Master, salon: Salon, user: User) -> bool:
-    """График меняет владелец салона, сам мастер или админ."""
+    """График меняет владелец салона, сам мастер или админ платформы.
+
+    Синхронная проверка без учёта ``salon_staff``: используется как быстрый
+    путь. Полная проверка (с администратором точки) — в
+    ``ensure_can_manage_schedule``.
+    """
     from app.core.appointments import can_manage_salon, is_master_of
 
     return can_manage_salon(salon, user) or is_master_of(master, user)
 
 
-def ensure_can_manage_schedule(master: Master, salon: Salon, user: User) -> None:
-    if not can_manage_master(master, salon, user):
-        raise PermissionDeniedError(
-            "Only salon owner, the master himself, or admin "
-            "can change this schedule"
-        )
+async def ensure_can_manage_schedule(
+    database: AsyncSession,
+    master: Master,
+    salon: Salon,
+    user: User,
+) -> None:
+    """График меняет владелец, администратор точки, сам мастер или админ.
+
+    ОБНОВЛЕНО 20.12.2026: добавлены администраторы салона (``salon_staff``
+    с позицией admin) — по макету они управляют расписанием мастеров.
+    """
+    from app.core.permissions import get_salon_role
+
+    if can_manage_master(master, salon, user):
+        return
+
+    role = await get_salon_role(database, user, salon)
+    if role in (StaffPosition.OWNER, StaffPosition.ADMIN):
+        return
+
+    raise PermissionDeniedError(
+        "Only salon owner, salon admin, the master himself, or platform "
+        "admin can change this schedule"
+    )
 
 
 # ─────────── Вспомогательные расчёты ───────────
@@ -289,6 +315,88 @@ def validate_date_range(date_from: date, date_to: date) -> None:
         )
 
 
+async def _compute_master_slots(
+    database: AsyncSession,
+    *,
+    master: Master,
+    salon: Salon,
+    service: Service,
+    date_from: date,
+    date_to: date,
+    now: datetime,
+) -> list[tuple[datetime, datetime]]:
+    """Свободные интервалы одного мастера под услугу за период.
+
+    Вынесено из ``get_available_slots`` 20.12.2026, чтобы тем же расчётом
+    пользовался поиск «на удобное время» (``get_salon_availability``):
+    логика не дублируется и не расходится.
+    """
+    tz = salon_tz(salon)
+    earliest = now + timedelta(minutes=settings.BOOKING_MIN_LEAD_MINUTES)
+    horizon = now + timedelta(days=settings.BOOKING_HORIZON_DAYS)
+
+    duration = timedelta(minutes=service.duration_minutes)
+    step = timedelta(minutes=settings.SLOT_STEP_MINUTES)
+
+    # Один запрос на весь период вместо запроса на каждый день.
+    range_start = _local_to_utc(date_from, time.min, tz)
+    range_end = _local_to_utc(date_to + timedelta(days=1), time.min, tz)
+
+    hours_by_weekday = {
+        item.weekday: item for item in await get_working_hours(database, master.id)
+    }
+    breaks_by_weekday: dict[int, list[MasterBreak]] = {}
+    for brk in await get_breaks(database, master.id):
+        breaks_by_weekday.setdefault(brk.weekday, []).append(brk)
+
+    time_off = await crud_list_time_off(
+        database,
+        master.id,
+        date_from=range_start,
+        date_to=range_end,
+    )
+    appointments = await list_master_appointments_between(
+        database,
+        master_id=master.id,
+        start_time=range_start,
+        end_time=range_end,
+    )
+
+    result: list[tuple[datetime, datetime]] = []
+    day = date_from
+    one_day = timedelta(days=1)
+    while day <= date_to:
+        hours = hours_by_weekday.get(day.weekday())
+        if hours is not None:
+            windows = _day_windows(
+                day, tz, hours, breaks_by_weekday.get(day.weekday(), [])
+            )
+            for slot_start, slot_end in _slot_grid(windows, duration, step):
+                if slot_start < earliest or slot_start > horizon:
+                    continue
+                if any(
+                    _overlaps(
+                        slot_start, slot_end, item.date_from, item.date_to
+                    )
+                    for item in time_off
+                ):
+                    continue
+                if any(
+                    _overlaps(
+                        slot_start,
+                        slot_end,
+                        appointment.start_time,
+                        appointment.end_time,
+                    )
+                    for appointment in appointments
+                ):
+                    continue
+                result.append((slot_start, slot_end))
+        day += one_day
+
+    return result
+
+
 async def get_available_slots(
     database: AsyncSession,
     *,
@@ -326,69 +434,15 @@ async def get_available_slots(
         date_to = date_from + timedelta(days=6)
     validate_date_range(date_from, date_to)
 
-    earliest = now + timedelta(minutes=settings.BOOKING_MIN_LEAD_MINUTES)
-    horizon = now + timedelta(days=settings.BOOKING_HORIZON_DAYS)
-
-    duration = timedelta(minutes=service.duration_minutes)
-    step = timedelta(minutes=settings.SLOT_STEP_MINUTES)
-
-    # Один запрос на весь период вместо запроса на каждый день.
-    range_start = _local_to_utc(date_from, time.min, tz)
-    range_end = _local_to_utc(date_to + timedelta(days=1), time.min, tz)
-
-    hours_by_weekday = {
-        item.weekday: item for item in await get_working_hours(database, master.id)
-    }
-    breaks_by_weekday: dict[int, list[MasterBreak]] = {}
-    for brk in await get_breaks(database, master.id):
-        breaks_by_weekday.setdefault(brk.weekday, []).append(brk)
-
-    time_off = await crud_list_time_off(
+    slots = await _compute_master_slots(
         database,
-        master.id,
-        date_from=range_start,
-        date_to=range_end,
+        master=master,
+        salon=salon,
+        service=service,
+        date_from=date_from,
+        date_to=date_to,
+        now=now,
     )
-    appointments = await list_master_appointments_between(
-        database,
-        master_id=master.id,
-        start_time=range_start,
-        end_time=range_end,
-    )
-
-    slots: list[SlotRead] = []
-    day = date_from
-    one_day = timedelta(days=1)
-    while day <= date_to:
-        hours = hours_by_weekday.get(day.weekday())
-        if hours is not None:
-            windows = _day_windows(
-                day, tz, hours, breaks_by_weekday.get(day.weekday(), [])
-            )
-            for slot_start, slot_end in _slot_grid(windows, duration, step):
-                if slot_start < earliest or slot_start > horizon:
-                    continue
-                if any(
-                    _overlaps(
-                        slot_start, slot_end, item.date_from, item.date_to
-                    )
-                    for item in time_off
-                ):
-                    continue
-                if any(
-                    _overlaps(
-                        slot_start,
-                        slot_end,
-                        appointment.start_time,
-                        appointment.end_time,
-                    )
-                    for appointment in appointments
-                ):
-                    continue
-                slots.append(
-                    SlotRead(start_time=slot_start, end_time=slot_end)
-                )
-        day += one_day
 
     return SlotsResponse(
         master_id=master.id,
@@ -397,7 +451,89 @@ async def get_available_slots(
         duration_minutes=service.duration_minutes,
         date_from=date_from,
         date_to=date_to,
-        slots=slots,
+        slots=[SlotRead(start_time=start, end_time=end) for start, end in slots],
+    )
+
+
+async def get_salon_availability(
+    database: AsyncSession,
+    *,
+    salon_id: int,
+    service_id: int,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    now: datetime | None = None,
+) -> SalonAvailabilityResponse:
+    """Свободные окна салона «по времени»: кто из мастеров свободен.
+
+    ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP): второй сценарий клиента — «удобное
+    время, не важно к кому». Для каждого слота сетки собираются id мастеров,
+    у которых этот интервал свободен.
+
+    Мастера без графика или не оказывающие услугу в расчёт не попадают.
+    """
+    salon = await get_salon(database, salon_id)
+    if salon is None:
+        raise NotFoundError.by_id("Salon", salon_id)
+    if not salon.is_active:
+        raise ValidationError("Salon is not active")
+
+    service = await get_service(database, service_id)
+    if service is None:
+        raise NotFoundError.by_id("Service", service_id)
+    if service.salon_id != salon.id:
+        raise ValidationError(
+            "Service belongs to another salon",
+            fields={"service_id": "service is not provided in this salon"},
+        )
+    if not service.is_active:
+        raise ValidationError("Service is not active")
+
+    tz = salon_tz(salon)
+    now = now or utcnow()
+    if date_from is None:
+        date_from = now.astimezone(tz).date()
+    if date_to is None:
+        date_to = date_from + timedelta(days=6)
+    validate_date_range(date_from, date_to)
+
+    masters = await get_masters_for_service(database, salon.id, service.id)
+
+    # start_time -> (end_time, [master_id, ...])
+    merged: dict[datetime, tuple[datetime, list[int]]] = {}
+    for master in masters:
+        slots = await _compute_master_slots(
+            database,
+            master=master,
+            salon=salon,
+            service=service,
+            date_from=date_from,
+            date_to=date_to,
+            now=now,
+        )
+        for start, end in slots:
+            if start in merged:
+                merged[start][1].append(master.id)
+            else:
+                merged[start] = (end, [master.id])
+
+    availability = [
+        AvailabilitySlot(
+            start_time=start,
+            end_time=end,
+            master_ids=sorted(master_ids),
+        )
+        for start, (end, master_ids) in sorted(merged.items())
+    ]
+
+    return SalonAvailabilityResponse(
+        salon_id=salon.id,
+        service_id=service.id,
+        timezone=salon.timezone,
+        duration_minutes=service.duration_minutes,
+        date_from=date_from,
+        date_to=date_to,
+        slots=availability,
     )
 
 
@@ -466,7 +602,7 @@ async def update_schedule(
     if salon is None:
         raise NotFoundError.by_id("Salon", master.salon_id)
 
-    ensure_can_manage_schedule(master, salon, user)
+    await ensure_can_manage_schedule(database, master, salon, user)
     await replace_schedule(database, master.id, data)
 
     hours = list(await get_working_hours(database, master.id))
@@ -506,7 +642,7 @@ async def add_time_off(
     if salon is None:
         raise NotFoundError.by_id("Salon", master.salon_id)
 
-    ensure_can_manage_schedule(master, salon, user)
+    await ensure_can_manage_schedule(database, master, salon, user)
     item = await create_time_off(database, master.id, data)
     return TimeOffRead.model_validate(item)
 
@@ -525,7 +661,7 @@ async def remove_time_off(
     if salon is None:
         raise NotFoundError.by_id("Salon", master.salon_id)
 
-    ensure_can_manage_schedule(master, salon, user)
+    await ensure_can_manage_schedule(database, master, salon, user)
     item = await get_time_off_item(database, master.id, time_off_id)
     if item is None:
         raise NotFoundError.by_id("TimeOff", time_off_id)

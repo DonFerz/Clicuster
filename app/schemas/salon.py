@@ -1,8 +1,8 @@
 """Схемы салона.
 
-ОБНОВЛЕНО 26.11.2026: добавлен часовой пояс салона (IANA). В нём задаётся
-рабочий график мастеров и считаются свободные окна; проверяется через
-zoneinfo, чтобы опечатка не превращала расписание в «плавающее».
+ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлен город (``city_id`` + вложенный
+``city``) — первый шаг каталога у клиента. Часовой пояс (IANA) остаётся:
+в нём задаётся график мастеров и считаются свободные окна.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import SalonType
+from app.schemas.city import CityRead
 from app.schemas.user import UserPublic, normalize_phone
 
 
@@ -34,6 +35,9 @@ class SalonBase(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=20)
     type: SalonType
     timezone: str = Field(default="Europe/Moscow", max_length=64)
+    # Город: обязателен для новых салонов на уровне UI; в API допускаем None,
+    # чтобы не ломать существующие записи и тесты.
+    city_id: Optional[int] = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod
@@ -75,6 +79,7 @@ class SalonUpdate(BaseModel):
     type: Optional[SalonType] = None
     is_active: Optional[bool] = None
     timezone: Optional[str] = Field(default=None, max_length=64)
+    city_id: Optional[int] = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod
@@ -107,6 +112,7 @@ class SalonRead(SalonBase):
     updated_at: datetime
 
     owner: UserPublic
+    city: Optional[CityRead] = None
 
 
 __all__ = ["SalonBase", "SalonCreate", "SalonRead", "SalonUpdate"]

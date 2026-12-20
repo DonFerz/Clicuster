@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
@@ -62,7 +63,13 @@ class Appointment(Base, TimestampMixin):
         nullable=False,
     )
     comment: Mapped[str] = mapped_column(String(500), nullable=True)
-    # ── Добавлено 26.11.2026 ──
+    # ── Добавлено 20.12.2026 (Фаза 1 MVP) ──
+    # Признак оплаты. В макете сотрудника оплаченные записи подсвечиваются
+    # оранжевым. Это не статус (запись может быть оплачена и отменена),
+    # поэтому отдельный флаг; полноценные платежи появятся позже.
+    is_paid: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     # Когда напоминание клиенту фактически отправлено. NULL = ещё не
     # отправляли; job-напоминаний выбирает только такие записи, поэтому
     # повторных писем не будет даже при частом запуске воркера.

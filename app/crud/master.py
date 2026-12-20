@@ -71,6 +71,21 @@ async def create_master(database: AsyncSession, data: MasterCreate) -> Master:
 
         await seed_default_schedule(database, master_id)
 
+        # ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP): мастер — тоже сотрудник салона.
+        # Без членства в salon_staff он не увидел бы точку в кабинете и не
+        # попал бы в список персонала.
+        from app.models.enums import StaffPosition
+        from app.models.staff import SalonStaff
+
+        database.add(
+            SalonStaff(
+                user_id=user.id,
+                salon_id=data.salon_id,
+                position=StaffPosition.MASTER,
+                is_active=True,
+            )
+        )
+
         await database.commit()
     except Exception:
         await database.rollback()
@@ -179,6 +194,32 @@ async def get_masters_by_salon(
         .limit(limit)
     )
 
+    return result.scalars().all()
+
+
+async def get_masters_for_service(
+    database: AsyncSession,
+    salon_id: int,
+    service_id: int,
+) -> Sequence[Master]:
+    """Активные мастера салона, которые оказывают услугу.
+
+    ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP): нужно для режима «на удобное время —
+    не важно к кому»: считаем слоты только тех мастеров, кто умеет услугу.
+    """
+    from app.models.service import master_services
+
+    result = await database.execute(
+        select(Master)
+        .join(master_services, master_services.c.master_id == Master.id)
+        .where(
+            Master.salon_id == salon_id,
+            Master.is_active.is_(True),
+            master_services.c.service_id == service_id,
+        )
+        .options(selectinload(Master.user), selectinload(Master.services))
+        .order_by(Master.id)
+    )
     return result.scalars().all()
 
 

@@ -161,8 +161,34 @@ class SlotsResponse(BaseModel):
     slots: list[SlotRead]
 
 
+class AvailabilitySlot(BaseModel):
+    """Слот салона: время + кто из мастеров свободен.
+
+    ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP): режим «на удобное время — не важно
+    к кому». Клиент видит время, а мастеров выбирает из списка свободных.
+    """
+
+    start_time: AwareDatetime
+    end_time: AwareDatetime
+    master_ids: list[int]
+
+
+class SalonAvailabilityResponse(BaseModel):
+    """Ответ GET /salons/{id}/availability."""
+
+    salon_id: int
+    service_id: int
+    timezone: str
+    duration_minutes: int
+    date_from: date
+    date_to: date
+    slots: list[AvailabilitySlot]
+
+
 __all__ = [
+    "AvailabilitySlot",
     "BreakItem",
+    "SalonAvailabilityResponse",
     "ScheduleRead",
     "ScheduleUpdate",
     "SlotRead",

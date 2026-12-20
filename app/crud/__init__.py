@@ -1,8 +1,6 @@
 """Публичный API пакета `app.crud`.
 
-АКТУАЛЬНО на 26.11.2026: добавлены новые функции
-(подсчёт для пагинации, блокировка мастера, поиск профиля по пользователю,
-админское обновление, проверка пересечения записей).
+ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлены города и сотрудники салона.
 """
 
 from app.crud.appointment import (
@@ -12,8 +10,12 @@ from app.crud.appointment import (
     get_appointment,
     has_overlapping_appointment,
     list_appointments,
+    list_appointments_due_for_reminder,
+    list_master_appointments_between,
+    mark_reminder_sent,
     update_appointment,
 )
+from app.crud.city import get_city, list_cities
 from app.crud.master import (
     add_service_to_master,
     count_masters,
@@ -24,6 +26,7 @@ from app.crud.master import (
     get_master_with_services,
     get_masters,
     get_masters_by_salon,
+    get_masters_for_service,
     lock_master,
     remove_service_from_master,
     update_master,
@@ -32,6 +35,7 @@ from app.crud.salon import (
     count_salons,
     create_salon,
     delete_salon,
+    get_city_or_none,
     get_salon,
     get_salons,
     get_salons_by_owner,
@@ -46,7 +50,19 @@ from app.crud.service import (
     get_services_by_salon,
     update_service,
 )
+from app.crud.staff import (
+    count_salon_appointments,
+    create_membership,
+    delete_staff,
+    get_membership,
+    get_staff,
+    list_memberships_by_user,
+    list_salon_clients,
+    list_staff_by_salon,
+    update_staff,
+)
 from app.crud.user import (
+    bump_token_version,
     count_active_admins,
     count_users,
     create_user,
@@ -54,6 +70,7 @@ from app.crud.user import (
     get_user,
     get_user_by_email,
     get_users,
+    set_user_active,
     set_user_password,
     update_user,
     update_user_admin,
@@ -67,7 +84,13 @@ __all__ = [
     "get_appointment",
     "has_overlapping_appointment",
     "list_appointments",
+    "list_appointments_due_for_reminder",
+    "list_master_appointments_between",
+    "mark_reminder_sent",
     "update_appointment",
+    # city
+    "get_city",
+    "list_cities",
     # master
     "add_service_to_master",
     "count_masters",
@@ -78,6 +101,7 @@ __all__ = [
     "get_master_with_services",
     "get_masters",
     "get_masters_by_salon",
+    "get_masters_for_service",
     "lock_master",
     "remove_service_from_master",
     "update_master",
@@ -85,6 +109,7 @@ __all__ = [
     "count_salons",
     "create_salon",
     "delete_salon",
+    "get_city_or_none",
     "get_salon",
     "get_salons",
     "get_salons_by_owner",
@@ -97,7 +122,18 @@ __all__ = [
     "get_services",
     "get_services_by_salon",
     "update_service",
+    # staff
+    "count_salon_appointments",
+    "create_membership",
+    "delete_staff",
+    "get_membership",
+    "get_staff",
+    "list_memberships_by_user",
+    "list_salon_clients",
+    "list_staff_by_salon",
+    "update_staff",
     # user
+    "bump_token_version",
     "count_active_admins",
     "count_users",
     "create_user",
@@ -105,6 +141,7 @@ __all__ = [
     "get_user",
     "get_user_by_email",
     "get_users",
+    "set_user_active",
     "set_user_password",
     "update_user",
     "update_user_admin",

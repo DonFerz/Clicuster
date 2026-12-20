@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from .appointment import Appointment
     from .master import Master
     from .salon import Salon
+    from .staff import SalonStaff
 
 
 class User(Base, TimestampMixin):
@@ -49,3 +50,8 @@ class User(Base, TimestampMixin):
                          ] = relationship(back_populates="client")
     master_profile: Mapped["Master"] = relationship(
         back_populates="user", uselist=False)
+    # ── Добавлено 20.12.2026 (Фаза 1 MVP) ──
+    # Членство в салонах: владелец/администратор/мастер. Один пользователь
+    # может работать в нескольких точках — поэтому список.
+    staff_memberships: Mapped[list["SalonStaff"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan")

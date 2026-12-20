@@ -1,6 +1,6 @@
 """Бизнес-логика записей клиентов (appointments).
 
-Что здесь есть (актуально на 26.11.2026):
+Что здесь есть (актуально на 20.12.2026):
   • создание записи с проверкой прав, доступности мастера/услуги/салона;
   • проверка рабочего графика мастера (ensure_bookable из
     app/core/scheduling.py) — записаться вне рабочих часов, в перерыв или
@@ -8,10 +8,12 @@
   • расчёт времени окончания на сервере (клиент не может его подделать);
   • защита от двойной записи: блокировка строки мастера (SELECT FOR UPDATE)
     + проверка пересечения интервалов + EXCLUDE-ограничение в PostgreSQL;
-  • конечный автомат статусов (pending → confirmed → completed / cancelled);
-  • разграничение прав: клиент видит/отменяет только свои записи, мастер —
-    свои, владелец салона — все записи своего салона, админ — все;
-  • единая проверка «свой/чужой» запись для чтения и изменения.
+  • конечный автомат статусов (pending → confirmed → completed / cancelled /
+    no_show);
+  • разграничение прав через роли салона (``salon_staff``):
+    владелец и администратор видят все записи точки, мастер — только свои,
+    клиент — только свои;
+  • флаг оплаты ``is_paid`` — его ставит сотрудник, клиент не может.
 """
 
 from __future__ import annotations
@@ -29,6 +31,10 @@ from app.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from app.core.permissions import (
+    can_view_all_appointments,
+    get_salon_role,
+)
 from app.core.scheduling import ensure_bookable
 from app.crud.appointment import (
     count_appointments,
@@ -44,7 +50,7 @@ from app.crud.salon import get_salon
 from app.crud.service import get_service
 from app.crud.user import get_user
 from app.models.appointment import Appointment
-from app.models.enums import RecordStatus, UserRole
+from app.models.enums import RecordStatus, StaffPosition, UserRole
 from app.models.master import Master
 from app.models.salon import Salon
 from app.models.service import Service
@@ -54,16 +60,27 @@ from app.utils.timezone import to_utc, utcnow
 
 # ─────────── Статусы ───────────
 
-# Разрешённые переходы. completed/cancelled — финальные.
+# Разрешённые переходы. completed/cancelled/no_show — финальные.
+# ОБНОВЛЕНО 20.12.2026: добавлен no_show (неявка) из pending/confirmed.
 _ALLOWED_TRANSITIONS: dict[RecordStatus, frozenset[RecordStatus]] = {
     RecordStatus.PENDING: frozenset(
-        {RecordStatus.CONFIRMED, RecordStatus.CANCELLED, RecordStatus.COMPLETED}
+        {
+            RecordStatus.CONFIRMED,
+            RecordStatus.CANCELLED,
+            RecordStatus.COMPLETED,
+            RecordStatus.NO_SHOW,
+        }
     ),
     RecordStatus.CONFIRMED: frozenset(
-        {RecordStatus.COMPLETED, RecordStatus.CANCELLED}
+        {
+            RecordStatus.COMPLETED,
+            RecordStatus.CANCELLED,
+            RecordStatus.NO_SHOW,
+        }
     ),
     RecordStatus.COMPLETED: frozenset(),
     RecordStatus.CANCELLED: frozenset(),
+    RecordStatus.NO_SHOW: frozenset(),
 }
 
 _BOOKED_MESSAGE = "Master is already booked for this time"
@@ -85,32 +102,72 @@ def is_master_of(master: Master, user: User) -> bool:
 
 
 def is_salon_staff(master: Master, salon: Salon, user: User) -> bool:
-    """Сотрудник салона: админ, владелец или сам мастер."""
+    """Сотрудник салона: админ платформы, владелец или сам мастер.
+
+    Синхронная версия — для случаев, когда членство в ``salon_staff`` уже
+    проверено отдельно (см. ``_is_salon_staff_async``).
+    """
     return is_admin(user) or can_manage_salon(salon, user) or is_master_of(
         master, user
     )
 
 
-def ensure_can_access(appointment: Appointment, user: User) -> None:
-    """Пускает клиента записи, её мастера, владельца салона и админа."""
+async def _is_salon_staff_async(
+    database: AsyncSession,
+    master: Master,
+    salon: Salon,
+    user: User,
+) -> bool:
+    """Сотрудник ли пользователь в этом салоне (с учётом ``salon_staff``).
+
+    Нужен при создании записи «на другого клиента»: администратор точки
+    тоже имеет на это право, а не только владелец и мастер.
+    """
+    if is_salon_staff(master, salon, user):
+        return True
+    role = await get_salon_role(database, user, salon)
+    return role in (StaffPosition.OWNER, StaffPosition.ADMIN)
+
+
+async def ensure_can_access(
+    database: AsyncSession,
+    appointment: Appointment,
+    user: User,
+) -> None:
+    """Пускает клиента записи, её мастера, сотрудников салона и админа.
+
+    ОБНОВЛЕНО 20.12.2026: добавлены администраторы точки (``salon_staff``
+    с позицией owner/admin) — они видят все записи всех мастеров салона.
+    """
     if is_admin(user):
         return
     if appointment.client_id == user.id:
         return
+
     master = appointment.master
     if master.user_id == user.id:
         return
-    if master.salon.owner_id == user.id:
+
+    role = await get_salon_role(database, user, master.salon_id)
+    if can_view_all_appointments(role):
         return
+
     raise PermissionDeniedError("You have no access to this appointment")
 
 
-def ensure_can_delete(appointment: Appointment, user: User) -> None:
-    """Удалять записи (безвозвратно) может только владелец салона или админ."""
-    if is_admin(user) or appointment.master.salon.owner_id == user.id:
+async def ensure_can_delete(
+    database: AsyncSession,
+    appointment: Appointment,
+    user: User,
+) -> None:
+    """Удалять записи безвозвратно может только владелец салона или админ."""
+    if is_admin(user):
+        return
+    role = await get_salon_role(database, user, appointment.master.salon_id)
+    if role == StaffPosition.OWNER:
         return
     raise PermissionDeniedError(
-        "Only salon owner or admin can delete appointments"
+        "Only salon owner or platform admin can delete appointments"
     )
 
 
@@ -204,7 +261,7 @@ async def create_booking(
 
     client_id = data.client_id if data.client_id is not None else user.id
     if client_id != user.id:
-        if not is_salon_staff(master, salon, user):
+        if not await _is_salon_staff_async(database, master, salon, user):
             raise PermissionDeniedError(
                 "Only salon staff can create an appointment for another client"
             )
@@ -267,14 +324,22 @@ async def update_booking(
     appointment: Appointment,
     data: AppointmentUpdate,
 ) -> Appointment:
-    """Перенос/смена статуса/комментарий с проверкой прав."""
-    ensure_can_access(appointment, user)
+    """Перенос/смена статуса/комментарий/оплата с проверкой прав."""
+    await ensure_can_access(database, appointment, user)
 
     admin = is_admin(user)
-    owner = appointment.master.salon.owner_id == user.id
     master_of = appointment.master.user_id == user.id
     client_of = appointment.client_id == user.id
-    staff = admin or owner or master_of
+
+    # Роль в салоне: владелец/администратор/мастер.
+    role = await get_salon_role(
+        database, user, appointment.master.salon_id
+    )
+    staff = (
+        admin
+        or master_of
+        or can_view_all_appointments(role)
+    )
 
     values: dict[str, Any] = {}
     now = utcnow()
@@ -292,6 +357,14 @@ async def update_booking(
                     "Cannot cancel an appointment that has already started"
                 )
         values["status"] = data.status
+
+    # ДОБАВЛЕНО 20.12.2026: отметку об оплате ставит только сотрудник.
+    if data.is_paid is not None:
+        if not staff:
+            raise PermissionDeniedError(
+                "Only salon staff can change the payment status"
+            )
+        values["is_paid"] = data.is_paid
 
     if data.start_time is not None:
         if appointment.status not in (
@@ -355,7 +428,7 @@ async def delete_booking(
     appointment: Appointment,
 ) -> None:
     """Безвозвратное удаление записи (владелец салона или админ)."""
-    ensure_can_delete(appointment, user)
+    await ensure_can_delete(database, appointment, user)
     await delete_appointment(database, appointment)
 
 
@@ -370,7 +443,7 @@ async def get_booking_or_404(
     appointment = await get_appointment(database, appointment_id)
     if appointment is None:
         raise NotFoundError.by_id("Appointment", appointment_id)
-    ensure_can_access(appointment, user)
+    await ensure_can_access(database, appointment, user)
     return appointment
 
 

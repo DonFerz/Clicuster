@@ -121,13 +121,18 @@ async def db_session(db_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, Non
 
 @pytest_asyncio.fixture(autouse=True)
 async def clean_tables(db_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    """Чистит таблицы после каждого теста (порядок не важен из-за CASCADE)."""
+    """Чистит таблицы после каждого теста (порядок не важен из-за CASCADE).
+
+    ОБНОВЛЕНО 20.12.2026: добавлена ``salon_staff``. Справочник ``cities``
+    намеренно НЕ очищается — он засевается миграцией и является
+    неизменяемым справочником (иначе тесты каталога зависели бы от порядка).
+    """
     yield
     async with db_engine.begin() as conn:
         await conn.execute(
             text(
                 "TRUNCATE appointments, master_services, masters, services, "
-                "salons, users RESTART IDENTITY CASCADE"
+                "salon_staff, salons, users RESTART IDENTITY CASCADE"
             )
         )
 

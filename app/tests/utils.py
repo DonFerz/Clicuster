@@ -171,6 +171,39 @@ async def login(
     )
 
 
+async def create_staff(
+    client: AsyncClient,
+    headers: dict,
+    salon_id: int,
+    *,
+    position: str = "admin",
+    email: str | None = None,
+    password: str = DEFAULT_PASSWORD,
+    full_name: str = "Staff Test",
+    phone: str = "+79990000003",
+) -> dict:
+    """Создаёт сотрудника салона (владелец вызывает POST /staff).
+
+    ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP).
+    """
+    payload = {
+        "full_name": full_name,
+        "email": email or unique_email("staff"),
+        "phone": phone,
+        "password": password,
+        "salon_id": salon_id,
+        "position": position,
+    }
+    response = await client.post(
+        "/api/v1/staff", json=payload, headers=headers
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    data["password"] = password
+    data["email"] = payload["email"]
+    return data
+
+
 async def login_headers(
     client: AsyncClient, email: str, password: str = DEFAULT_PASSWORD
 ) -> dict:

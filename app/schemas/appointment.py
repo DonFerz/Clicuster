@@ -72,10 +72,13 @@ class AppointmentCreate(BaseModel):
 
 
 class AppointmentUpdate(BaseModel):
-    """Изменение записи: перенос, смена статуса, комментарий.
+    """Изменение записи: перенос, смена статуса, комментарий, оплата.
 
     ``master_id``/``service_id`` намеренно недоступны: смена услуги меняет
     длительность и цену, для этого нужен отдельный сценарий (см. roadmap).
+
+    ОБНОВЛЕНО 20.12.2026: добавлен ``is_paid`` — сотрудник отмечает оплату
+    в сетке расписания (оранжевый цвет записи).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -83,6 +86,7 @@ class AppointmentUpdate(BaseModel):
     start_time: Optional[AwareDatetime] = None
     status: Optional[RecordStatus] = None
     comment: Optional[str] = Field(default=None, max_length=500)
+    is_paid: Optional[bool] = None
 
     @model_validator(mode="after")
     def _strip_comment(self) -> "AppointmentUpdate":
@@ -96,6 +100,7 @@ class AppointmentRead(AppointmentBase):
 
     id: int
     status: RecordStatus
+    is_paid: bool
     created_at: datetime
     updated_at: datetime
 

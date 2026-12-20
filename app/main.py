@@ -32,9 +32,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.appointments import router as appointments_router
 from app.api.auth import router as auth_router
+from app.api.cities import router as cities_router
 from app.api.masters import router as masters_router
 from app.api.salons import router as salons_router
 from app.api.services import router as services_router
+from app.api.staff import router as staff_router
 from app.api.users import router as users_router
 from app.config import settings
 from app.core.exceptions import AppError, ServiceUnavailableError
@@ -215,6 +217,8 @@ app.include_router(salons_router, prefix=settings.API_V1_PREFIX)
 app.include_router(services_router, prefix=settings.API_V1_PREFIX)
 app.include_router(masters_router, prefix=settings.API_V1_PREFIX)
 app.include_router(appointments_router, prefix=settings.API_V1_PREFIX)
+app.include_router(cities_router, prefix=settings.API_V1_PREFIX)
+app.include_router(staff_router, prefix=settings.API_V1_PREFIX)
 
 
 # ─────────── Служебные эндпоинты ───────────

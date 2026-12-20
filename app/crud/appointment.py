@@ -8,9 +8,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import NotFoundError
 from app.models.appointment import Appointment
-from app.models.enums import RecordStatus
+from app.models.enums import RecordStatus, StaffPosition
 from app.models.master import Master
 from app.models.salon import Salon
+from app.models.staff import SalonStaff
 
 # АКТУАЛЬНО на 26.11.2026:
 #   • _get_appointment_full больше не падает с NoResultFound (→ 500), если
@@ -109,17 +110,34 @@ def _apply_scope(
     клиент — где он клиент, мастер — где он мастер, владелец — где он
     владелец салона. Условия объединяются через OR, поэтому один и тот же
     человек может быть и клиентом, и владельцем.
+
+    ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлены сотрудники салона с
+    ролью owner/admin — они видят все записи всех мастеров точки.
+    Мастер (position=master) по-прежнему видит только свои записи
+    (условие ``Master.user_id == user_id``).
     """
     stmt = stmt.join(Master, Master.id == Appointment.master_id).join(
         Salon, Salon.id == Master.salon_id
     )
 
     if not include_all and user_id is not None:
+        # Салоны, где пользователь — владелец или администратор.
+        staff_salon_ids = (
+            select(SalonStaff.salon_id)
+            .where(
+                SalonStaff.user_id == user_id,
+                SalonStaff.is_active.is_(True),
+                SalonStaff.position.in_(
+                    (StaffPosition.OWNER, StaffPosition.ADMIN)
+                ),
+            )
+        )
         stmt = stmt.where(
             or_(
                 Appointment.client_id == user_id,
                 Master.user_id == user_id,
                 Salon.owner_id == user_id,
+                Salon.id.in_(staff_salon_ids),
             )
         )
     if salon_id is not None:
