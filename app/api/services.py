@@ -25,6 +25,7 @@ from app.core.exceptions import (
     NotFoundError,
     PermissionDeniedError,
 )
+from app.core.permissions import can_manage_salon, get_salon_role
 from app.crud.salon import get_salon
 from app.crud.service import (
     count_services,
@@ -46,7 +47,6 @@ from app.dependencies import (
     DbSession,
     PaginationDep,
 )
-from app.models.enums import UserRole
 from app.models.salon import Salon
 from app.models.service import Service
 from app.models.user import User
@@ -68,14 +68,21 @@ ServiceId = Annotated[
 
 # ─────────── Хелперы ───────────
 
-def _ensure_can_manage_salon(salon: Salon, user: User) -> None:
-    """Пускает владельца салона или админа. Иначе 403."""
-    if user.role == UserRole.ADMIN:
-        return
-    if salon.owner_id == user.id:
+async def _ensure_can_manage_salon(
+    db: AsyncSession,
+    salon: Salon,
+    user: User,
+) -> None:
+    """Пускает владельца или администратора салона. Иначе 403.
+
+    ОБНОВЛЕНО 20.12.2026: учитывает ``salon_staff`` — администратор точки
+    управляет услугами наравне с владельцем.
+    """
+    role = await get_salon_role(db, user, salon)
+    if can_manage_salon(role):
         return
     raise PermissionDeniedError(
-        "Only salon owner or admin can manage services of this salon"
+        "Only salon owner or salon admin can manage services of this salon"
     )
 
 
@@ -107,7 +114,7 @@ async def _get_service_with_permission_or_404(
     """
     service = await _get_service_or_404(db, service_id)
     salon = await _get_salon_or_404(db, service.salon_id)
-    _ensure_can_manage_salon(salon, user)
+    await _ensure_can_manage_salon(db, salon, user)
     return service
 
 
@@ -198,7 +205,7 @@ async def create_new_service(
     салона (`data.salon_id`) или админ.
     """
     salon = await _get_salon_or_404(db, data.salon_id)
-    _ensure_can_manage_salon(salon, current_user)
+    await _ensure_can_manage_salon(db, salon, current_user)
 
     service = await create_service_crud(db, data)
     logger.info(
