@@ -88,12 +88,16 @@ Dev-режим: Vite проксирует `/api` на `http://127.0.0.1:8000` (C
 
 - В `UserRole` добавляется `STAFF = "staff"`.
 - Новая таблица `salon_staff` (сотрудник ↔ салон, многие-ко-многим):
-  - `id`, `user_id` FK, `salon_id` FK, `position` (enum `StaffPosition`),
+  - `id`, `user_id` FK, `salon_id` FK, `permissions` (JSON-набор прав),
     `is_active`, `created_at`, `updated_at`
   - `unique(user_id, salon_id)`
-- `StaffPosition`: `owner` / `admin` / `master` (утверждено 20.12.2026):
-  владелец — полный доступ и аналитика; администратор — все записи всех
-  мастеров точки, расписание и услуги; мастер — только свои записи.
+- **ОБНОВЛЕНО 21.12.2026:** вместо фиксированных ролей — набор прав
+  (`Permission` в `app/models/enums.py`). Шаблоны при создании:
+  `owner` (все права), `admin` (всё кроме `staff.manage`, `analytics.view`,
+  `salon.delete`), `master` (`schedule.own` + `clients.view`).
+  Владелец выдаёт и забирает любое право через `PATCH /staff/{id}`.
+- Таблица `masters` удалена: исполнитель — сотрудник с услугами и графиком
+  (`salon_staff` + `staff_services`). Поле записи — `staff_id`.
 - Существующий `salons.owner_id` остаётся как «основатель»; владелец
   автоматически получает доступ к dashboard своего салона.
 - Права на чтение/изменение салона расширяются: «владелец или staff этого
@@ -124,7 +128,7 @@ Dev-режим: Vite проксирует `/api` на `http://127.0.0.1:8000` (C
   `GET /salons/{salon_id}/availability?service_id=&date_from=&date_to=`
   → по каждому слоту сетки — список свободных мастеров.
 - Режим «по мастеру» остаётся существующим
-  `GET /appointments/slots?master_id=&service_id=`.
+  `GET /appointments/slots?staff_id=&service_id=`.
 
 ---
 
@@ -148,7 +152,7 @@ Dev-режим: Vite проксирует `/api` на `http://127.0.0.1:8000` (C
 | GET | `/salons/{id}/availability` | свободные окна по времени (свободные мастера по слотам) |
 | GET | `/staff/salons` | рабочие точки текущего сотрудника |
 | POST | `/staff` | создать сотрудника (owner/admin) |
-| PATCH | `/staff/{id}` | изменить position/is_active |
+| PATCH | `/staff/{id}` | выдать/забрать права, блокировка |
 | DELETE | `/staff/{id}` | удалить сотрудника |
 | GET | `/staff/salon/{id}/clients` | клиенты салона (имя, телефон) |
 | GET | `/staff/salon/{id}/schedule` | данные сетки расписания |
@@ -235,5 +239,4 @@ Guard: если пользователь без нужной роли → ред
 - Поле города: для существующих салонов миграция проставила Москву;
   заведение меняет город через `PATCH /salons/{id}`.
 - Сотрудник без рабочей точки: лендинг показывает «вас пригласит заведение».
-- Передача владения: через `POST /staff` с `position=owner` (прежний
-  владелец становится администратором).
+- Передача владения: `salons.owner_id` (отдельного эндпоинта пока нет).
