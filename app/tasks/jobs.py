@@ -53,8 +53,8 @@ def build_reminder_text(
     local_start = appointment.start_time.astimezone(tz)
     when = local_start.strftime("%d.%m.%Y %H:%M")
 
-    salon_name = appointment.master.salon.name
-    master_name = appointment.master.user.full_name
+    salon_name = appointment.staff.salon.name
+    staff_name = appointment.staff.user.full_name
     service_name = appointment.service.name
 
     subject = f"Напоминание о записи: {when}"
@@ -62,7 +62,7 @@ def build_reminder_text(
         f"Здравствуйте, {appointment.client.full_name}!\n\n"
         f"Напоминаем о вашей записи:\n"
         f"  Салон: {salon_name}\n"
-        f"  Мастер: {master_name}\n"
+        f"  Мастер: {staff_name}\n"
         f"  Услуга: {service_name}\n"
         f"  Когда: {when} ({salon_timezone})\n\n"
         f"Если планы изменились — отмените запись в личном кабинете.\n"
@@ -93,7 +93,7 @@ async def send_due_reminders(
     stats = {"candidates": len(appointments), "sent": 0, "skipped": 0}
 
     for appointment in appointments:
-        salon_tz = appointment.master.salon.timezone
+        salon_tz = appointment.staff.salon.timezone
         subject, body = build_reminder_text(
             appointment, salon_timezone=salon_tz
         )

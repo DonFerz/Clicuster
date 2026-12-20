@@ -30,8 +30,8 @@ from pydantic import (
 )
 
 from app.models.enums import RecordStatus
-from app.schemas.master import MasterRead
 from app.schemas.service import ServiceRead
+from app.schemas.staff import StaffBrief
 from app.schemas.user import AppointmentClient
 
 
@@ -57,7 +57,7 @@ class AppointmentCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    master_id: int = Field(..., ge=1)
+    staff_id: int = Field(..., ge=1)
     service_id: int = Field(..., ge=1)
     start_time: AwareDatetime
     # Только для сотрудников: записать клиента «на себя».
@@ -74,7 +74,7 @@ class AppointmentCreate(BaseModel):
 class AppointmentUpdate(BaseModel):
     """Изменение записи: перенос, смена статуса, комментарий, оплата.
 
-    ``master_id``/``service_id`` намеренно недоступны: смена услуги меняет
+    ``staff_id``/``service_id`` намеренно недоступны: смена услуги меняет
     длительность и цену, для этого нужен отдельный сценарий (см. roadmap).
 
     ОБНОВЛЕНО 20.12.2026: добавлен ``is_paid`` — сотрудник отмечает оплату
@@ -104,7 +104,7 @@ class AppointmentRead(AppointmentBase):
     created_at: datetime
     updated_at: datetime
 
-    master: MasterRead
+    staff: StaffBrief
     client: AppointmentClient
     service: ServiceRead
 

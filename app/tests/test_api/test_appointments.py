@@ -17,7 +17,7 @@ from app.tests.utils import (
     DEFAULT_PASSWORD,
     attach_service,
     create_appointment,
-    create_master,
+    create_executor,
     create_salon,
     create_service,
     future_start,
@@ -33,7 +33,7 @@ async def _setup(client: AsyncClient):
     service = await create_service(
         client, owner["headers"], salon["id"], duration_minutes=60
     )
-    master = await create_master(client, owner["headers"], salon["id"])
+    master = await create_executor(client, owner["headers"], salon["id"])
     await attach_service(client, owner["headers"], master["id"], service["id"])
     return owner, salon, service, master
 
@@ -52,7 +52,7 @@ async def test_client_creates_appointment(client: AsyncClient) -> None:
     appointment = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
         comment="  first visit  ",
@@ -60,7 +60,7 @@ async def test_client_creates_appointment(client: AsyncClient) -> None:
 
     assert appointment["status"] == "pending"
     assert appointment["client"]["id"] == client_user["user_id"]
-    assert appointment["master"]["id"] == master["id"]
+    assert appointment["staff"]["id"] == master["id"]
     assert appointment["service"]["id"] == service["id"]
     assert appointment["comment"] == "first visit"
 
@@ -80,7 +80,7 @@ async def test_client_cannot_pass_end_time(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": start.isoformat(),
             "end_time": (start + timedelta(hours=12)).isoformat(),
@@ -97,7 +97,7 @@ async def test_naive_datetime_rejected(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": "2030-01-01T12:00:00",
         },
@@ -114,7 +114,7 @@ async def test_past_datetime_rejected(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": past.isoformat(),
         },
@@ -131,7 +131,7 @@ async def test_double_booking_conflict(client: AsyncClient) -> None:
     await create_appointment(
         client,
         first_client["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
     )
@@ -140,7 +140,7 @@ async def test_double_booking_conflict(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=second_client["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": (start + timedelta(minutes=30)).isoformat(),
         },
@@ -158,14 +158,14 @@ async def test_adjacent_booking_allowed(client: AsyncClient) -> None:
     await create_appointment(
         client,
         first_client["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
     )
     second = await create_appointment(
         client,
         second_client["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start + timedelta(minutes=60),
     )
@@ -183,7 +183,7 @@ async def test_service_from_other_salon_rejected(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=owner["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": foreign_service["id"],
             "start_time": future_start().isoformat(),
         },
@@ -199,7 +199,7 @@ async def test_master_must_provide_service(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=owner["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": unattached["id"],
             "start_time": future_start().isoformat(),
         },
@@ -218,7 +218,7 @@ async def test_client_cannot_book_for_another_client(
         "/api/v1/appointments",
         headers=first["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": future_start().isoformat(),
             "client_id": second["user_id"],
@@ -234,7 +234,7 @@ async def test_owner_can_book_for_client(client: AsyncClient) -> None:
     appointment = await create_appointment(
         client,
         owner["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         client_id=target["user_id"],
     )
@@ -251,7 +251,7 @@ async def test_visibility_scopes(
     created = await create_appointment(
         client,
         appointment_client["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
     )
 
@@ -294,7 +294,7 @@ async def test_status_transitions(client: AsyncClient) -> None:
     appointment = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
     )
     url = f"/api/v1/appointments/{appointment['id']}"
@@ -334,7 +334,7 @@ async def test_client_cancels_own_and_slot_frees_up(
     appointment = await create_appointment(
         client,
         first["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
     )
@@ -351,7 +351,7 @@ async def test_client_cancels_own_and_slot_frees_up(
     rebooked = await create_appointment(
         client,
         second["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
     )
@@ -365,14 +365,14 @@ async def test_reschedule_and_conflict(client: AsyncClient) -> None:
     first = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=future_start(hour=10),
     )
     second = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=future_start(hour=14),
     )
@@ -403,7 +403,7 @@ async def test_delete_requires_owner(client: AsyncClient) -> None:
     appointment = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
     )
     url = f"/api/v1/appointments/{appointment['id']}"
@@ -419,23 +419,27 @@ async def test_delete_requires_owner(client: AsyncClient) -> None:
     ).status_code == 404
 
 
-async def test_master_can_create_appointment_for_client(
+async def test_executor_without_manage_permission_cannot_book_for_client(
     client: AsyncClient,
 ) -> None:
-    _owner, _salon, service, master = await _setup(client)
+    """Исполнитель с шаблоном master не имеет ``appointments.manage``.
+
+    ОБНОВЛЕНО 21.12.2026: право на запись «за другого» теперь отдельное,
+    а не признак «сотрудник салона».
+    """
+    _owner, _salon, service, executor = await _setup(client)
     other_client = await register(client)
-    master_headers = await _master_headers(client, master)
+    executor_headers = await _master_headers(client, executor)
 
     response = await client.post(
         "/api/v1/appointments",
-        headers=master_headers,
+        headers=executor_headers,
         json={
-            "master_id": master["id"],
+            "staff_id": executor["id"],
             "service_id": service["id"],
             "start_time": future_start().isoformat(),
             "client_id": other_client["user_id"],
         },
     )
-    # Мастер — сотрудник салона, поэтому такой сценарий разрешён.
-    assert response.status_code == 201
-    assert response.json()["client"]["id"] == other_client["user_id"]
+    assert response.status_code == 403
+    assert "appointments.manage" in response.json()["detail"]

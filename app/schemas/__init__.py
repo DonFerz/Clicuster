@@ -10,7 +10,7 @@
 """
 
 # ─────────── analytics ───────────
-from app.schemas.analytics import AnalyticsSummary, MasterLoad
+from app.schemas.analytics import AnalyticsSummary, StaffLoad
 
 # ─────────── appointment ───────────
 from app.schemas.appointment import (
@@ -32,7 +32,6 @@ from app.schemas.city import CityRead
 
 # ─────────── master ───────────
 from app.schemas.master import (
-    MasterBase,
     MasterCreate,
     MasterRead,
     MasterUpdate,
@@ -71,6 +70,7 @@ from app.schemas.service import (
 # ─────────── staff ───────────
 from app.schemas.staff import (
     SalonClientRead,
+    StaffBrief,
     StaffCreate,
     StaffRead,
     StaffSalonRead,
@@ -93,7 +93,7 @@ from app.schemas.user import (
 __all__ = [
     # analytics
     "AnalyticsSummary",
-    "MasterLoad",
+    "StaffLoad",
     # appointment
     "AppointmentBase",
     "AppointmentCreate",
@@ -106,8 +106,7 @@ __all__ = [
     "TokenPayload",
     # city
     "CityRead",
-    # master
-    "MasterBase",
+    # master (исполнители)
     "MasterCreate",
     "MasterRead",
     "MasterUpdate",
@@ -134,6 +133,7 @@ __all__ = [
     "ServiceUpdate",
     # staff
     "SalonClientRead",
+    "StaffBrief",
     "StaffCreate",
     "StaffRead",
     "StaffSalonRead",

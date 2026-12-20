@@ -23,9 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
-    PermissionDeniedError,
 )
-from app.core.permissions import can_manage_salon, get_salon_role
+from app.core.permissions import require_permission
 from app.crud.salon import get_salon
 from app.crud.service import (
     count_services,
@@ -47,6 +46,7 @@ from app.dependencies import (
     DbSession,
     PaginationDep,
 )
+from app.models.enums import Permission
 from app.models.salon import Salon
 from app.models.service import Service
 from app.models.user import User
@@ -78,11 +78,8 @@ async def _ensure_can_manage_salon(
     ОБНОВЛЕНО 20.12.2026: учитывает ``salon_staff`` — администратор точки
     управляет услугами наравне с владельцем.
     """
-    role = await get_salon_role(db, user, salon)
-    if can_manage_salon(role):
-        return
-    raise PermissionDeniedError(
-        "Only salon owner or salon admin can manage services of this salon"
+    await require_permission(
+        db, user, salon, Permission.SERVICES_MANAGE
     )
 
 

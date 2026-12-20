@@ -2,34 +2,35 @@ from .appointment import Appointment
 from .base import Base
 from .city import City
 from .enums import (
-    MasterPosition,
+    ALL_PERMISSIONS,
+    PERMISSION_TEMPLATES,
+    Permission,
     RecordStatus,
     SalonType,
-    StaffPosition,
     UserRole,
 )
-from .master import Master
 from .salon import Salon
-from .schedule import MasterBreak, MasterTimeOff, MasterWorkingHours
+from .schedule import StaffBreak, StaffTimeOff, StaffWorkingHours
 from .service import Service
-from .staff import SalonStaff
+from .staff import SalonStaff, staff_services
 from .user import User
 
 __all__ = [
     "Base",
     "UserRole",
     "SalonType",
-    "MasterPosition",
-    "StaffPosition",
     "RecordStatus",
+    "Permission",
+    "ALL_PERMISSIONS",
+    "PERMISSION_TEMPLATES",
     "User",
     "City",
     "Salon",
     "SalonStaff",
-    "Master",
+    "staff_services",
     "Service",
     "Appointment",
-    "MasterWorkingHours",
-    "MasterBreak",
-    "MasterTimeOff",
+    "StaffWorkingHours",
+    "StaffBreak",
+    "StaffTimeOff",
 ]

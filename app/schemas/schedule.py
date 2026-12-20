@@ -106,9 +106,9 @@ class ScheduleUpdate(BaseModel):
 
 
 class ScheduleRead(BaseModel):
-    """Ответ GET /masters/{id}/schedule."""
+    """Ответ GET /masters/{id}/schedule (id — сотрудник-исполнитель)."""
 
-    master_id: int
+    staff_id: int
     timezone: str
     items: list[WorkingHoursItem]
 
@@ -135,7 +135,7 @@ class TimeOffRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    master_id: int
+    staff_id: int
     date_from: datetime
     date_to: datetime
     reason: Optional[str]
@@ -152,7 +152,7 @@ class SlotRead(BaseModel):
 class SlotsResponse(BaseModel):
     """Ответ GET /appointments/slots."""
 
-    master_id: int
+    staff_id: int
     service_id: int
     timezone: str
     duration_minutes: int
@@ -170,7 +170,7 @@ class AvailabilitySlot(BaseModel):
 
     start_time: AwareDatetime
     end_time: AwareDatetime
-    master_ids: list[int]
+    staff_ids: list[int]
 
 
 class SalonAvailabilityResponse(BaseModel):

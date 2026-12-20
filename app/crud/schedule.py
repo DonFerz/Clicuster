@@ -12,23 +12,23 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models.schedule import MasterBreak, MasterTimeOff, MasterWorkingHours
+from app.models.schedule import StaffBreak, StaffTimeOff, StaffWorkingHours
 from app.schemas.schedule import ScheduleUpdate, TimeOffCreate
 
 
 async def seed_default_schedule(
-    database: AsyncSession, master_id: int
+    database: AsyncSession, staff_id: int
 ) -> None:
     """Создаёт график по умолчанию для нового мастера.
 
     Нужен, чтобы после включения проверки расписания новый мастер сразу мог
     принимать записи: пн–вс, 10:00–20:00 (настройки DEFAULT_WORKDAY_*).
-    Коммит делает вызывающий код (create_master).
+    Коммит делает вызывающий код (create_executor / seed при создании сотрудника).
     """
     for weekday in range(7):
         database.add(
-            MasterWorkingHours(
-                master_id=master_id,
+            StaffWorkingHours(
+                staff_id=staff_id,
                 weekday=weekday,
                 start_time=settings.DEFAULT_WORKDAY_START,
                 end_time=settings.DEFAULT_WORKDAY_END,
@@ -37,32 +37,32 @@ async def seed_default_schedule(
 
 
 async def get_working_hours(
-    database: AsyncSession, master_id: int
-) -> Sequence[MasterWorkingHours]:
+    database: AsyncSession, staff_id: int
+) -> Sequence[StaffWorkingHours]:
     """Недельный график мастера, отсортированный по дню недели."""
     result = await database.execute(
-        select(MasterWorkingHours)
-        .where(MasterWorkingHours.master_id == master_id)
-        .order_by(MasterWorkingHours.weekday)
+        select(StaffWorkingHours)
+        .where(StaffWorkingHours.staff_id == staff_id)
+        .order_by(StaffWorkingHours.weekday)
     )
     return result.scalars().all()
 
 
 async def get_breaks(
-    database: AsyncSession, master_id: int
-) -> Sequence[MasterBreak]:
+    database: AsyncSession, staff_id: int
+) -> Sequence[StaffBreak]:
     """Все перерывы мастера, отсортированные по дню и времени."""
     result = await database.execute(
-        select(MasterBreak)
-        .where(MasterBreak.master_id == master_id)
-        .order_by(MasterBreak.weekday, MasterBreak.start_time)
+        select(StaffBreak)
+        .where(StaffBreak.staff_id == staff_id)
+        .order_by(StaffBreak.weekday, StaffBreak.start_time)
     )
     return result.scalars().all()
 
 
 async def replace_schedule(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     data: ScheduleUpdate,
 ) -> None:
     """Полностью заменяет график и перерывы мастера.
@@ -72,18 +72,18 @@ async def replace_schedule(
     """
     try:
         await database.execute(
-            delete(MasterBreak).where(MasterBreak.master_id == master_id)
+            delete(StaffBreak).where(StaffBreak.staff_id == staff_id)
         )
         await database.execute(
-            delete(MasterWorkingHours).where(
-                MasterWorkingHours.master_id == master_id
+            delete(StaffWorkingHours).where(
+                StaffWorkingHours.staff_id == staff_id
             )
         )
 
         for item in data.items:
             database.add(
-                MasterWorkingHours(
-                    master_id=master_id,
+                StaffWorkingHours(
+                    staff_id=staff_id,
                     weekday=item.weekday,
                     start_time=item.start_time,
                     end_time=item.end_time,
@@ -91,8 +91,8 @@ async def replace_schedule(
             )
             for brk in item.breaks:
                 database.add(
-                    MasterBreak(
-                        master_id=master_id,
+                    StaffBreak(
+                        staff_id=staff_id,
                         weekday=item.weekday,
                         start_time=brk.start_time,
                         end_time=brk.end_time,
@@ -107,30 +107,30 @@ async def replace_schedule(
 
 async def list_time_off(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-) -> Sequence[MasterTimeOff]:
+) -> Sequence[StaffTimeOff]:
     """Отсутствия мастера, пересекающиеся с интервалом (если задан)."""
-    stmt = select(MasterTimeOff).where(MasterTimeOff.master_id == master_id)
+    stmt = select(StaffTimeOff).where(StaffTimeOff.staff_id == staff_id)
     if date_from is not None:
-        stmt = stmt.where(MasterTimeOff.date_to > date_from)
+        stmt = stmt.where(StaffTimeOff.date_to > date_from)
     if date_to is not None:
-        stmt = stmt.where(MasterTimeOff.date_from < date_to)
+        stmt = stmt.where(StaffTimeOff.date_from < date_to)
     result = await database.execute(
-        stmt.order_by(MasterTimeOff.date_from)
+        stmt.order_by(StaffTimeOff.date_from)
     )
     return result.scalars().all()
 
 
 async def get_time_off_item(
-    database: AsyncSession, master_id: int, time_off_id: int
-) -> MasterTimeOff | None:
+    database: AsyncSession, staff_id: int, time_off_id: int
+) -> StaffTimeOff | None:
     result = await database.execute(
-        select(MasterTimeOff).where(
-            MasterTimeOff.id == time_off_id,
-            MasterTimeOff.master_id == master_id,
+        select(StaffTimeOff).where(
+            StaffTimeOff.id == time_off_id,
+            StaffTimeOff.staff_id == staff_id,
         )
     )
     return result.scalar_one_or_none()
@@ -138,11 +138,11 @@ async def get_time_off_item(
 
 async def create_time_off(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     data: TimeOffCreate,
-) -> MasterTimeOff:
-    item = MasterTimeOff(
-        master_id=master_id,
+) -> StaffTimeOff:
+    item = StaffTimeOff(
+        staff_id=staff_id,
         date_from=data.date_from,
         date_to=data.date_to,
         reason=data.reason,
@@ -159,7 +159,7 @@ async def create_time_off(
 
 
 async def delete_time_off(
-    database: AsyncSession, item: MasterTimeOff
+    database: AsyncSession, item: StaffTimeOff
 ) -> None:
     try:
         await database.delete(item)

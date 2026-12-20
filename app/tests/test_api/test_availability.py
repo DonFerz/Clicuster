@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from app.tests.utils import (
     attach_service,
     create_appointment,
-    create_master,
+    create_executor,
     create_salon,
     create_service,
     register,
@@ -34,8 +34,8 @@ async def _setup_two_masters(client: AsyncClient):
     service = await create_service(
         client, owner["headers"], salon["id"], duration_minutes=60
     )
-    master_one = await create_master(client, owner["headers"], salon["id"])
-    master_two = await create_master(client, owner["headers"], salon["id"])
+    master_one = await create_executor(client, owner["headers"], salon["id"])
+    master_two = await create_executor(client, owner["headers"], salon["id"])
     await attach_service(client, owner["headers"], master_one["id"], service["id"])
     await attach_service(client, owner["headers"], master_two["id"], service["id"])
     return owner, salon, service, master_one, master_two
@@ -73,7 +73,7 @@ async def test_availability_lists_both_masters(client: AsyncClient) -> None:
     assert len(body["slots"]) == 9  # 10:00–13:00, шаг 15, услуга 60
 
     first = body["slots"][0]
-    assert sorted(first["master_ids"]) == sorted(
+    assert sorted(first["staff_ids"]) == sorted(
         [master_one["id"], master_two["id"]]
     )
 
@@ -103,7 +103,7 @@ async def test_availability_excludes_busy_master(client: AsyncClient) -> None:
     created = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master_one["id"],
+        staff_id=master_one["id"],
         service_id=service["id"],
         start_time=start,
     )
@@ -122,7 +122,7 @@ async def test_availability_excludes_busy_master(client: AsyncClient) -> None:
         slot for slot in body["slots"] if slot["start_time"].startswith(f"{day}T07:00")
     )
     # Первый мастер занят — свободен только второй.
-    assert slot_10["master_ids"] == [master_two["id"]]
+    assert slot_10["staff_ids"] == [master_two["id"]]
 
 
 async def test_availability_ignores_master_without_service(
@@ -147,7 +147,7 @@ async def test_availability_ignores_master_without_service(
     )
     assert response.status_code == 200
     for slot in response.json()["slots"]:
-        assert slot["master_ids"] == [master_one["id"]]
+        assert slot["staff_ids"] == [master_one["id"]]
 
 
 async def test_availability_unknown_salon(client: AsyncClient) -> None:

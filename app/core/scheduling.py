@@ -22,8 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
-from app.crud.appointment import list_master_appointments_between
-from app.crud.master import get_master_with_services, get_masters_for_service
+from app.crud.appointment import list_staff_appointments_between
 from app.crud.salon import get_salon
 from app.crud.schedule import (
     create_time_off,
@@ -37,11 +36,12 @@ from app.crud.schedule import (
     list_time_off as crud_list_time_off,
 )
 from app.crud.service import get_service
-from app.models.enums import StaffPosition
-from app.models.master import Master
+from app.crud.staff import get_executors_for_service, get_staff_with_services
+from app.models.enums import Permission
 from app.models.salon import Salon
-from app.models.schedule import MasterBreak, MasterWorkingHours
+from app.models.schedule import StaffBreak, StaffWorkingHours
 from app.models.service import Service
+from app.models.staff import SalonStaff
 from app.models.user import User
 from app.schemas.schedule import (
     AvailabilitySlot,
@@ -77,41 +77,31 @@ def salon_tz(salon: Salon) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
-def can_manage_master(master: Master, salon: Salon, user: User) -> bool:
-    """График меняет владелец салона, сам мастер или админ платформы.
-
-    Синхронная проверка без учёта ``salon_staff``: используется как быстрый
-    путь. Полная проверка (с администратором точки) — в
-    ``ensure_can_manage_schedule``.
-    """
-    from app.core.appointments import can_manage_salon, is_master_of
-
-    return can_manage_salon(salon, user) or is_master_of(master, user)
-
-
 async def ensure_can_manage_schedule(
     database: AsyncSession,
-    master: Master,
+    staff: SalonStaff,
     salon: Salon,
     user: User,
 ) -> None:
-    """График меняет владелец, администратор точки, сам мастер или админ.
+    """Разрешает менять график сотрудника.
 
-    ОБНОВЛЕНО 20.12.2026: добавлены администраторы салона (``salon_staff``
-    с позицией admin) — по макету они управляют расписанием мастеров.
+    ОБНОВЛЕНО 21.12.2026 (права): действуют два права —
+      * ``schedule.all`` — графики всех исполнителей точки;
+      * ``schedule.own`` — только свой график (``staff.user_id == user.id``).
+    Владелец и администратор платформы имеют полный набор прав.
     """
-    from app.core.permissions import get_salon_role
+    from app.core.permissions import get_salon_permissions, has_permission
 
-    if can_manage_master(master, salon, user):
+    perms = await get_salon_permissions(database, user, salon)
+    if has_permission(perms, Permission.SCHEDULE_ALL):
         return
-
-    role = await get_salon_role(database, user, salon)
-    if role in (StaffPosition.OWNER, StaffPosition.ADMIN):
+    if staff.user_id == user.id and has_permission(
+        perms, Permission.SCHEDULE_OWN
+    ):
         return
 
     raise PermissionDeniedError(
-        "Only salon owner, salon admin, the master himself, or platform "
-        "admin can change this schedule"
+        "Missing permission: schedule.all, or schedule.own for your own schedule"
     )
 
 
@@ -155,8 +145,8 @@ def _subtract_breaks(
 def _day_windows(
     day: date,
     tz: ZoneInfo,
-    hours: MasterWorkingHours,
-    breaks: list[MasterBreak],
+    hours: StaffWorkingHours,
+    breaks: list[StaffBreak],
 ) -> list[tuple[datetime, datetime]]:
     """Рабочие окна дня в UTC с учётом перерывов."""
     start = _local_to_utc(day, hours.start_time, tz)
@@ -195,7 +185,7 @@ def _slot_grid(
 async def ensure_bookable(
     database: AsyncSession,
     *,
-    master: Master,
+    staff: SalonStaff,
     salon: Salon,
     start_time: datetime,
     end_time: datetime,
@@ -220,18 +210,18 @@ async def ensure_bookable(
     weekday = day.weekday()
 
     hours_by_weekday = {
-        item.weekday: item for item in await get_working_hours(database, master.id)
+        item.weekday: item for item in await get_working_hours(database, staff.id)
     }
     hours = hours_by_weekday.get(weekday)
     if hours is None:
         raise ValidationError(
-            f"Master does not work on {_WEEKDAY_NAMES[weekday]}",
-            fields={"start_time": "master has a day off"},
+            f"Staff member does not work on {_WEEKDAY_NAMES[weekday]}",
+            fields={"start_time": "staff has a day off"},
         )
 
     breaks = [
         brk
-        for brk in await get_breaks(database, master.id)
+        for brk in await get_breaks(database, staff.id)
         if brk.weekday == weekday
     ]
     windows = _day_windows(day, tz, hours, breaks)
@@ -241,7 +231,7 @@ async def ensure_bookable(
         for win_start, win_end in windows
     ):
         raise ValidationError(
-            "Appointment is outside the master's working hours",
+            "Appointment is outside the staff's working hours",
             fields={
                 "start_time": (
                     f"working hours: {hours.start_time:%H:%M}-"
@@ -253,7 +243,7 @@ async def ensure_bookable(
 
     time_off = await crud_list_time_off(
         database,
-        master.id,
+        staff.id,
         date_from=start_time,
         date_to=end_time,
     )
@@ -262,42 +252,42 @@ async def ensure_bookable(
         for item in time_off
     ):
         raise ValidationError(
-            "Master is on time off",
-            fields={"start_time": "the master is unavailable at this time"},
+            "Staff member is on time off",
+            fields={"start_time": "the staff is unavailable at this time"},
         )
 
 
 # ─────────── Свободные окна ───────────
 
-async def _resolve_master_service(
+async def _resolve_staff_service(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     service_id: int,
-) -> tuple[Master, Salon, Service]:
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
+) -> tuple[SalonStaff, Salon, Service]:
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
 
-    salon = await get_salon(database, master.salon_id)
+    salon = await get_salon(database, staff.salon_id)
     if salon is None:
-        raise NotFoundError.by_id("Salon", master.salon_id)
+        raise NotFoundError.by_id("Salon", staff.salon_id)
 
     service = await get_service(database, service_id)
     if service is None:
         raise NotFoundError.by_id("Service", service_id)
 
-    if service.salon_id != master.salon_id:
+    if service.salon_id != staff.salon_id:
         raise ValidationError(
             "Service belongs to another salon",
-            fields={"service_id": "service is not provided in the master's salon"},
+            fields={"service_id": "service is not provided in the staff's salon"},
         )
-    if all(item.id != service.id for item in master.services):
+    if all(item.id != service.id for item in staff.services):
         raise ValidationError(
-            "Master does not provide this service",
-            fields={"service_id": "master is not linked to this service"},
+            "Staff member does not provide this service",
+            fields={"service_id": "staff is not linked to this service"},
         )
 
-    return master, salon, service
+    return staff, salon, service
 
 
 def validate_date_range(date_from: date, date_to: date) -> None:
@@ -315,10 +305,10 @@ def validate_date_range(date_from: date, date_to: date) -> None:
         )
 
 
-async def _compute_master_slots(
+async def _compute_staff_slots(
     database: AsyncSession,
     *,
-    master: Master,
+    staff: SalonStaff,
     salon: Salon,
     service: Service,
     date_from: date,
@@ -343,21 +333,21 @@ async def _compute_master_slots(
     range_end = _local_to_utc(date_to + timedelta(days=1), time.min, tz)
 
     hours_by_weekday = {
-        item.weekday: item for item in await get_working_hours(database, master.id)
+        item.weekday: item for item in await get_working_hours(database, staff.id)
     }
-    breaks_by_weekday: dict[int, list[MasterBreak]] = {}
-    for brk in await get_breaks(database, master.id):
+    breaks_by_weekday: dict[int, list[StaffBreak]] = {}
+    for brk in await get_breaks(database, staff.id):
         breaks_by_weekday.setdefault(brk.weekday, []).append(brk)
 
     time_off = await crud_list_time_off(
         database,
-        master.id,
+        staff.id,
         date_from=range_start,
         date_to=range_end,
     )
-    appointments = await list_master_appointments_between(
+    appointments = await list_staff_appointments_between(
         database,
-        master_id=master.id,
+        staff_id=staff.id,
         start_time=range_start,
         end_time=range_end,
     )
@@ -400,7 +390,7 @@ async def _compute_master_slots(
 async def get_available_slots(
     database: AsyncSession,
     *,
-    master_id: int,
+    staff_id: int,
     service_id: int,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -415,14 +405,14 @@ async def get_available_slots(
     Если период не задан — возвращаются ближайшие 7 дней начиная с
     сегодняшнего дня в часовом поясе салона.
     """
-    master, salon, service = await _resolve_master_service(
-        database, master_id, service_id
+    staff, salon, service = await _resolve_staff_service(
+        database, staff_id, service_id
     )
 
     if not salon.is_active:
         raise ValidationError("Salon is not active")
-    if not master.is_active:
-        raise ValidationError("Master is not active")
+    if not staff.is_active:
+        raise ValidationError("Staff member is not active")
     if not service.is_active:
         raise ValidationError("Service is not active")
 
@@ -434,9 +424,9 @@ async def get_available_slots(
         date_to = date_from + timedelta(days=6)
     validate_date_range(date_from, date_to)
 
-    slots = await _compute_master_slots(
+    slots = await _compute_staff_slots(
         database,
-        master=master,
+        staff=staff,
         salon=salon,
         service=service,
         date_from=date_from,
@@ -445,7 +435,7 @@ async def get_available_slots(
     )
 
     return SlotsResponse(
-        master_id=master.id,
+        staff_id=staff.id,
         service_id=service.id,
         timezone=salon.timezone,
         duration_minutes=service.duration_minutes,
@@ -497,14 +487,14 @@ async def get_salon_availability(
         date_to = date_from + timedelta(days=6)
     validate_date_range(date_from, date_to)
 
-    masters = await get_masters_for_service(database, salon.id, service.id)
+    staff_list = await get_executors_for_service(database, salon.id, service.id)
 
-    # start_time -> (end_time, [master_id, ...])
+    # start_time -> (end_time, [staff_id, ...])
     merged: dict[datetime, tuple[datetime, list[int]]] = {}
-    for master in masters:
-        slots = await _compute_master_slots(
+    for staff in staff_list:
+        slots = await _compute_staff_slots(
             database,
-            master=master,
+            staff=staff,
             salon=salon,
             service=service,
             date_from=date_from,
@@ -513,17 +503,17 @@ async def get_salon_availability(
         )
         for start, end in slots:
             if start in merged:
-                merged[start][1].append(master.id)
+                merged[start][1].append(staff.id)
             else:
-                merged[start] = (end, [master.id])
+                merged[start] = (end, [staff.id])
 
     availability = [
         AvailabilitySlot(
             start_time=start,
             end_time=end,
-            master_ids=sorted(master_ids),
+            staff_ids=sorted(ids),
         )
-        for start, (end, master_ids) in sorted(merged.items())
+        for start, (end, ids) in sorted(merged.items())
     ]
 
     return SalonAvailabilityResponse(
@@ -540,10 +530,10 @@ async def get_salon_availability(
 # ─────────── Чтение/изменение графика ───────────
 
 def build_schedule_view(
-    master: Master,
+    staff: SalonStaff,
     salon: Salon,
-    hours: list[MasterWorkingHours],
-    breaks: list[MasterBreak],
+    hours: list[StaffWorkingHours],
+    breaks: list[StaffBreak],
 ) -> ScheduleRead:
     """Собирает ответ GET /masters/{id}/schedule."""
     breaks_by_weekday: dict[int, list[BreakItem]] = {}
@@ -565,7 +555,7 @@ def build_schedule_view(
         for item in hours
     ]
     return ScheduleRead(
-        master_id=master.id,
+        staff_id=staff.id,
         timezone=salon.timezone,
         items=items,
     )
@@ -573,96 +563,96 @@ def build_schedule_view(
 
 async def get_schedule(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
 ) -> ScheduleRead:
     """Возвращает недельный график мастера."""
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
-    salon = await get_salon(database, master.salon_id)
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
+    salon = await get_salon(database, staff.salon_id)
     if salon is None:
-        raise NotFoundError.by_id("Salon", master.salon_id)
+        raise NotFoundError.by_id("Salon", staff.salon_id)
 
-    hours = list(await get_working_hours(database, master.id))
-    breaks = list(await get_breaks(database, master.id))
-    return build_schedule_view(master, salon, hours, breaks)
+    hours = list(await get_working_hours(database, staff.id))
+    breaks = list(await get_breaks(database, staff.id))
+    return build_schedule_view(staff, salon, hours, breaks)
 
 
 async def update_schedule(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     user: User,
     data: ScheduleUpdate,
 ) -> ScheduleRead:
     """Полностью заменяет график мастера (владелец/мастер/админ)."""
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
-    salon = await get_salon(database, master.salon_id)
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
+    salon = await get_salon(database, staff.salon_id)
     if salon is None:
-        raise NotFoundError.by_id("Salon", master.salon_id)
+        raise NotFoundError.by_id("Salon", staff.salon_id)
 
-    await ensure_can_manage_schedule(database, master, salon, user)
-    await replace_schedule(database, master.id, data)
+    await ensure_can_manage_schedule(database, staff, salon, user)
+    await replace_schedule(database, staff.id, data)
 
-    hours = list(await get_working_hours(database, master.id))
-    breaks = list(await get_breaks(database, master.id))
-    return build_schedule_view(master, salon, hours, breaks)
+    hours = list(await get_working_hours(database, staff.id))
+    breaks = list(await get_breaks(database, staff.id))
+    return build_schedule_view(staff, salon, hours, breaks)
 
 
 async def list_time_off(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
 ) -> list[TimeOffRead]:
     """Список отпусков/отсутствий мастера (публичный)."""
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
     items = await crud_list_time_off(
-        database, master_id, date_from=date_from, date_to=date_to
+        database, staff_id, date_from=date_from, date_to=date_to
     )
     return [TimeOffRead.model_validate(item) for item in items]
 
 
 async def add_time_off(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     user: User,
     data: TimeOffCreate,
 ) -> TimeOffRead:
     """Добавляет отсутствие; пересекающиеся записи в этом окне не трогаем,
     но предупреждаем клиента при попытке записаться (ensure_bookable)."""
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
-    salon = await get_salon(database, master.salon_id)
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
+    salon = await get_salon(database, staff.salon_id)
     if salon is None:
-        raise NotFoundError.by_id("Salon", master.salon_id)
+        raise NotFoundError.by_id("Salon", staff.salon_id)
 
-    await ensure_can_manage_schedule(database, master, salon, user)
-    item = await create_time_off(database, master.id, data)
+    await ensure_can_manage_schedule(database, staff, salon, user)
+    item = await create_time_off(database, staff.id, data)
     return TimeOffRead.model_validate(item)
 
 
 async def remove_time_off(
     database: AsyncSession,
-    master_id: int,
+    staff_id: int,
     time_off_id: int,
     user: User,
 ) -> None:
     """Удаляет отпуск/отсутствие."""
-    master = await get_master_with_services(database, master_id)
-    if master is None:
-        raise NotFoundError.by_id("Master", master_id)
-    salon = await get_salon(database, master.salon_id)
+    staff = await get_staff_with_services(database, staff_id)
+    if staff is None:
+        raise NotFoundError.by_id("SalonStaff", staff_id)
+    salon = await get_salon(database, staff.salon_id)
     if salon is None:
-        raise NotFoundError.by_id("Salon", master.salon_id)
+        raise NotFoundError.by_id("Salon", staff.salon_id)
 
-    await ensure_can_manage_schedule(database, master, salon, user)
-    item = await get_time_off_item(database, master.id, time_off_id)
+    await ensure_can_manage_schedule(database, staff, salon, user)
+    item = await get_time_off_item(database, staff.id, time_off_id)
     if item is None:
         raise NotFoundError.by_id("TimeOff", time_off_id)
     await delete_time_off(database, item)
@@ -671,7 +661,6 @@ async def remove_time_off(
 __all__ = [
     "add_time_off",
     "build_schedule_view",
-    "can_manage_master",
     "ensure_bookable",
     "ensure_can_manage_schedule",
     "get_available_slots",

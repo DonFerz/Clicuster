@@ -1,6 +1,8 @@
 """Публичный API пакета `app.crud`.
 
-ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлены города и сотрудники салона.
+ОБНОВЛЕНО 21.12.2026 (рефакторинг «один аккаунт + права»):
+  • CRUD мастеров удалён, его функции переехали в ``app.crud.staff``;
+  • исполнители — сотрудники с услугами (``list_executors`` и др.).
 """
 
 from app.crud.appointment import (
@@ -11,26 +13,11 @@ from app.crud.appointment import (
     has_overlapping_appointment,
     list_appointments,
     list_appointments_due_for_reminder,
-    list_master_appointments_between,
+    list_staff_appointments_between,
     mark_reminder_sent,
     update_appointment,
 )
 from app.crud.city import get_city, list_cities
-from app.crud.master import (
-    add_service_to_master,
-    count_masters,
-    create_master,
-    delete_master,
-    get_master,
-    get_master_by_user_id,
-    get_master_with_services,
-    get_masters,
-    get_masters_by_salon,
-    get_masters_for_service,
-    lock_master,
-    remove_service_from_master,
-    update_master,
-)
 from app.crud.salon import (
     count_salons,
     create_salon,
@@ -51,14 +38,24 @@ from app.crud.service import (
     update_service,
 )
 from app.crud.staff import (
+    add_service_to_staff,
+    count_executors,
     count_salon_appointments,
+    create_executor,
     create_membership,
     delete_staff,
+    get_executor,
+    get_executors_for_service,
     get_membership,
     get_staff,
+    get_staff_by_user_id,
+    get_staff_with_services,
+    list_executors,
     list_memberships_by_user,
     list_salon_clients,
     list_staff_by_salon,
+    lock_staff,
+    remove_service_from_staff,
     update_staff,
 )
 from app.crud.user import (
@@ -85,26 +82,12 @@ __all__ = [
     "has_overlapping_appointment",
     "list_appointments",
     "list_appointments_due_for_reminder",
-    "list_master_appointments_between",
+    "list_staff_appointments_between",
     "mark_reminder_sent",
     "update_appointment",
     # city
     "get_city",
     "list_cities",
-    # master
-    "add_service_to_master",
-    "count_masters",
-    "create_master",
-    "delete_master",
-    "get_master",
-    "get_master_by_user_id",
-    "get_master_with_services",
-    "get_masters",
-    "get_masters_by_salon",
-    "get_masters_for_service",
-    "lock_master",
-    "remove_service_from_master",
-    "update_master",
     # salon
     "count_salons",
     "create_salon",
@@ -123,14 +106,24 @@ __all__ = [
     "get_services_by_salon",
     "update_service",
     # staff
+    "add_service_to_staff",
+    "count_executors",
     "count_salon_appointments",
+    "create_executor",
     "create_membership",
     "delete_staff",
+    "get_executor",
+    "get_executors_for_service",
     "get_membership",
     "get_staff",
+    "get_staff_by_user_id",
+    "get_staff_with_services",
+    "list_executors",
     "list_memberships_by_user",
     "list_salon_clients",
     "list_staff_by_salon",
+    "lock_staff",
+    "remove_service_from_staff",
     "update_staff",
     # user
     "bump_token_version",

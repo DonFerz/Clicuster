@@ -20,7 +20,7 @@ from app.tasks import jobs
 from app.tests.utils import (
     attach_service,
     create_appointment,
-    create_master,
+    create_executor,
     create_salon,
     create_service,
     register,
@@ -50,7 +50,7 @@ async def _create_booking_at(client: AsyncClient, hours_ahead: int):
     service = await create_service(
         client, owner["headers"], salon["id"], duration_minutes=60
     )
-    master = await create_master(client, owner["headers"], salon["id"])
+    master = await create_executor(client, owner["headers"], salon["id"])
     await attach_service(client, owner["headers"], master["id"], service["id"])
 
     # Мастер работает круглосуточно: тест про напоминания, а не про график,
@@ -88,7 +88,7 @@ async def _create_booking_at(client: AsyncClient, hours_ahead: int):
     appointment = await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
         start_time=start,
     )
@@ -219,7 +219,7 @@ def test_reminder_text_uses_salon_timezone() -> None:
     class _Appointment:
         start_time = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
         client = _User()
-        master = _Master()
+        staff = _Master()
         service = _Service()
 
     subject, body = build_reminder_text(

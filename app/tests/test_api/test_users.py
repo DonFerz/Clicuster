@@ -12,7 +12,7 @@ from app.models.enums import UserRole
 from app.tests.utils import (
     attach_service,
     create_appointment,
-    create_master,
+    create_executor,
     create_salon,
     create_service,
     register,
@@ -142,14 +142,14 @@ async def test_delete_user_with_related_data_returns_409(
     owner = await register(client)
     salon = await create_salon(client, owner["headers"])
     service = await create_service(client, owner["headers"], salon["id"])
-    master = await create_master(client, owner["headers"], salon["id"])
+    master = await create_executor(client, owner["headers"], salon["id"])
     await attach_service(client, owner["headers"], master["id"], service["id"])
 
     client_user = await register(client)
     await create_appointment(
         client,
         client_user["headers"],
-        master_id=master["id"],
+        staff_id=master["id"],
         service_id=service["id"],
     )
 

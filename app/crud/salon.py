@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import NotFoundError
 from app.models.city import City
-from app.models.enums import SalonType, StaffPosition
+from app.models.enums import PERMISSION_TEMPLATES, SalonType
 from app.models.salon import Salon
 from app.models.staff import SalonStaff
 from app.schemas.salon import SalonCreate, SalonUpdate
@@ -67,7 +67,8 @@ async def create_salon(
             SalonStaff(
                 user_id=owner_id,
                 salon_id=salon.id,
-                position=StaffPosition.OWNER,
+                # Владелец получает полный набор прав (см. enums.PERMISSION_TEMPLATES).
+                permissions=sorted(PERMISSION_TEMPLATES["owner"]),
                 is_active=True,
             )
         )

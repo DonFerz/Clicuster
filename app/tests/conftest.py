@@ -131,8 +131,9 @@ async def clean_tables(db_engine: AsyncEngine) -> AsyncGenerator[None, None]:
     async with db_engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE appointments, master_services, masters, services, "
-                "salon_staff, salons, users RESTART IDENTITY CASCADE"
+                "TRUNCATE appointments, staff_services, staff_working_hours, "
+                "staff_breaks, staff_time_off, services, salon_staff, "
+                "salons, users RESTART IDENTITY CASCADE"
             )
         )
 

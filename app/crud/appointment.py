@@ -1,3 +1,12 @@
+"""CRUD записей клиентов.
+
+ОБНОВЛЕНО 21.12.2026 (рефакторинг «один аккаунт + права»):
+  • ``master_id`` → ``staff_id`` (запись адресована сотруднику-исполнителю);
+  • область видимости строится по правам: клиент — свои, сотрудник — свои
+    записи, салоны с правом ``appointments.view_all`` — все записи точки,
+    владелец салона — всё, админ платформы — всё.
+"""
+
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -8,27 +17,15 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import NotFoundError
 from app.models.appointment import Appointment
-from app.models.enums import RecordStatus, StaffPosition
-from app.models.master import Master
+from app.models.enums import RecordStatus
 from app.models.salon import Salon
 from app.models.staff import SalonStaff
 
-# АКТУАЛЬНО на 26.11.2026:
-#   • _get_appointment_full больше не падает с NoResultFound (→ 500), если
-#     запись удалили параллельно — возвращает None;
-#   • eager-загрузка дополнена салоном мастера: проверка прав
-#     «владелец салона?» больше не делает лишний запрос в каждой строке
-#     (и не падает с MissingGreenlet);
-#   • добавлены list_appointments с фильтрами, has_overlapping_appointment
-#     (проверка двойной записи) и count_appointments;
-#   • create_appointment больше не принимает end_time от клиента — его
-#     вычисляет бизнес-слой (app/core/appointments.py).
-
-# Цепочка eager-загрузки: у записи есть master (а у master — user и salon),
-# client и service. Всё это нужно для AppointmentRead и проверки прав.
+# Цепочка eager-загрузки: у записи есть сотрудник (а у него — user и salon),
+# клиент и услуга. Всё это нужно для AppointmentRead и проверки прав.
 _APPOINTMENT_LOAD_OPTIONS = (
-    selectinload(Appointment.master).selectinload(Master.user),
-    selectinload(Appointment.master).selectinload(Master.salon),
+    selectinload(Appointment.staff).selectinload(SalonStaff.user),
+    selectinload(Appointment.staff).selectinload(SalonStaff.salon),
     selectinload(Appointment.client),
     selectinload(Appointment.service),
 )
@@ -37,7 +34,7 @@ _APPOINTMENT_LOAD_OPTIONS = (
 async def _get_appointment_full(
     database: AsyncSession, appointment_id: int
 ) -> Appointment | None:
-    """Внутренний хелпер: загружает запись со всеми вложенными сущностями."""
+    """Загружает запись со всеми вложенными сущностями."""
     result = await database.execute(
         select(Appointment)
         .where(Appointment.id == appointment_id)
@@ -50,21 +47,21 @@ async def create_appointment(
     database: AsyncSession,
     *,
     client_id: int,
-    master_id: int,
+    staff_id: int,
     service_id: int,
     start_time: datetime,
     end_time: datetime,
     comment: str | None = None,
     status: RecordStatus = RecordStatus.PENDING,
 ) -> Appointment:
-    """Создание новой записи.
+    """Создание записи.
 
     Вызывать только из app/core/appointments.py: там проверяются права,
-    пересечения и удерживается блокировка мастера.
+    график, пересечения и удерживается блокировка сотрудника.
     """
     appointment = Appointment(
         client_id=client_id,
-        master_id=master_id,
+        staff_id=staff_id,
         service_id=service_id,
         start_time=start_time,
         end_time=end_time,
@@ -88,7 +85,7 @@ async def get_appointment(
     database: AsyncSession,
     appointment_id: int,
 ) -> Appointment | None:
-    """Поиск записи по id. Все вложенные сущности загружаются сразу."""
+    """Запись по id со всеми связями."""
     return await _get_appointment_full(database, appointment_id)
 
 
@@ -97,55 +94,41 @@ def _apply_scope(
     *,
     user_id: int | None,
     include_all: bool,
+    view_all_salon_ids: Sequence[int] | None,
     salon_id: int | None,
     client_id: int | None,
-    master_id: int | None,
+    staff_id: int | None,
     status: RecordStatus | None,
     date_from: datetime | None,
     date_to: datetime | None,
 ):
-    """Общая часть фильтрации для list/count.
+    """Фильтрация и область видимости для list/count.
 
-    include_all=False ограничивает выборку только «своими» записями:
-    клиент — где он клиент, мастер — где он мастер, владелец — где он
-    владелец салона. Условия объединяются через OR, поэтому один и тот же
-    человек может быть и клиентом, и владельцем.
-
-    ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP): добавлены сотрудники салона с
-    ролью owner/admin — они видят все записи всех мастеров точки.
-    Мастер (position=master) по-прежнему видит только свои записи
-    (условие ``Master.user_id == user_id``).
+    ``include_all=True`` — администратор платформы (без ограничений).
+    Иначе запись видна, если пользователь: её клиент, её исполнитель,
+    владелец салона или сотрудник с правом ``appointments.view_all``
+    в этом салоне (``view_all_salon_ids``).
     """
-    stmt = stmt.join(Master, Master.id == Appointment.master_id).join(
-        Salon, Salon.id == Master.salon_id
+    stmt = stmt.join(SalonStaff, SalonStaff.id == Appointment.staff_id).join(
+        Salon, Salon.id == SalonStaff.salon_id
     )
 
     if not include_all and user_id is not None:
-        # Салоны, где пользователь — владелец или администратор.
-        staff_salon_ids = (
-            select(SalonStaff.salon_id)
-            .where(
-                SalonStaff.user_id == user_id,
-                SalonStaff.is_active.is_(True),
-                SalonStaff.position.in_(
-                    (StaffPosition.OWNER, StaffPosition.ADMIN)
-                ),
-            )
-        )
-        stmt = stmt.where(
-            or_(
-                Appointment.client_id == user_id,
-                Master.user_id == user_id,
-                Salon.owner_id == user_id,
-                Salon.id.in_(staff_salon_ids),
-            )
-        )
+        conditions = [
+            Appointment.client_id == user_id,
+            SalonStaff.user_id == user_id,
+            Salon.owner_id == user_id,
+        ]
+        if view_all_salon_ids:
+            conditions.append(SalonStaff.salon_id.in_(list(view_all_salon_ids)))
+        stmt = stmt.where(or_(*conditions))
+
     if salon_id is not None:
-        stmt = stmt.where(Master.salon_id == salon_id)
+        stmt = stmt.where(SalonStaff.salon_id == salon_id)
     if client_id is not None:
         stmt = stmt.where(Appointment.client_id == client_id)
-    if master_id is not None:
-        stmt = stmt.where(Appointment.master_id == master_id)
+    if staff_id is not None:
+        stmt = stmt.where(Appointment.staff_id == staff_id)
     if status is not None:
         stmt = stmt.where(Appointment.status == status)
     if date_from is not None:
@@ -162,24 +145,23 @@ async def list_appointments(
     limit: int = 20,
     user_id: int | None = None,
     include_all: bool = False,
+    view_all_salon_ids: Sequence[int] | None = None,
     client_id: int | None = None,
-    master_id: int | None = None,
+    staff_id: int | None = None,
     salon_id: int | None = None,
     status: RecordStatus | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
 ) -> Sequence[Appointment]:
-    """Список записей под фильтром с пагинацией.
-
-    date_from/date_to сравниваются с start_time (границы включительно).
-    """
+    """Список записей под фильтром с пагинацией."""
     stmt = _apply_scope(
         select(Appointment).options(*_APPOINTMENT_LOAD_OPTIONS),
         user_id=user_id,
         include_all=include_all,
+        view_all_salon_ids=view_all_salon_ids,
         salon_id=salon_id,
         client_id=client_id,
-        master_id=master_id,
+        staff_id=staff_id,
         status=status,
         date_from=date_from,
         date_to=date_to,
@@ -199,21 +181,23 @@ async def count_appointments(
     *,
     user_id: int | None = None,
     include_all: bool = False,
+    view_all_salon_ids: Sequence[int] | None = None,
     client_id: int | None = None,
-    master_id: int | None = None,
+    staff_id: int | None = None,
     salon_id: int | None = None,
     status: RecordStatus | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
 ) -> int:
-    """Количество записей под фильтром (для пагинации)."""
+    """Количество записей под фильтром."""
     stmt = _apply_scope(
         select(func.count()).select_from(Appointment),
         user_id=user_id,
         include_all=include_all,
+        view_all_salon_ids=view_all_salon_ids,
         salon_id=salon_id,
         client_id=client_id,
-        master_id=master_id,
+        staff_id=staff_id,
         status=status,
         date_from=date_from,
         date_to=date_to,
@@ -224,12 +208,12 @@ async def count_appointments(
 async def has_overlapping_appointment(
     database: AsyncSession,
     *,
-    master_id: int,
+    staff_id: int,
     start_time: datetime,
     end_time: datetime,
     exclude_id: int | None = None,
 ) -> bool:
-    """Есть ли у мастера активная запись, пересекающаяся с интервалом.
+    """Есть ли у сотрудника активная запись, пересекающаяся с интервалом.
 
     Интервалы полуоткрытые [start, end): «10:00–11:00» и «11:00–12:00»
     не конфликтуют. Отменённые записи не учитываются.
@@ -238,7 +222,7 @@ async def has_overlapping_appointment(
         select(func.count())
         .select_from(Appointment)
         .where(
-            Appointment.master_id == master_id,
+            Appointment.staff_id == staff_id,
             Appointment.status != RecordStatus.CANCELLED,
             Appointment.start_time < end_time,
             Appointment.end_time > start_time,
@@ -249,22 +233,21 @@ async def has_overlapping_appointment(
     return int((await database.execute(stmt)).scalar_one()) > 0
 
 
-async def list_master_appointments_between(
+async def list_staff_appointments_between(
     database: AsyncSession,
     *,
-    master_id: int,
+    staff_id: int,
     start_time: datetime,
     end_time: datetime,
 ) -> Sequence[Appointment]:
-    """Активные записи мастера, пересекающиеся с интервалом.
+    """Активные записи сотрудника, пересекающиеся с интервалом.
 
-    ДОБАВЛЕНО 26.11.2026: используется расчётом свободных окон — один запрос
-    на весь диапазон вместо запроса на каждый слот.
+    Используется расчётом свободных окон: один запрос на весь диапазон.
     """
     result = await database.execute(
         select(Appointment)
         .where(
-            Appointment.master_id == master_id,
+            Appointment.staff_id == staff_id,
             Appointment.status != RecordStatus.CANCELLED,
             Appointment.start_time < end_time,
             Appointment.end_time > start_time,
@@ -283,10 +266,8 @@ async def list_appointments_due_for_reminder(
 ) -> Sequence[Appointment]:
     """Записи, которым пора отправить напоминание.
 
-    ДОБАВЛЕНО 26.11.2026: выбираются только будущие активные записи, которые
-    попадают в окно «за REMINDER_HOURS_BEFORE до начала» и по которым
-    напоминание ещё не отправлялось (reminder_sent_at IS NULL). Поэтому
-    повторный запуск воркера не приводит к повторным письмам.
+    Выбираются только будущие активные записи в окне «за N часов до начала»,
+    по которым напоминание ещё не отправлялось (``reminder_sent_at IS NULL``).
     """
     result = await database.execute(
         select(Appointment)
@@ -325,7 +306,7 @@ async def update_appointment(
     appointment: Appointment,
     values: dict[str, Any],
 ) -> Appointment:
-    """Применяет уже проверенные бизнес-слоем значения и коммитит."""
+    """Применяет проверенные бизнес-слоем значения и коммитит."""
     for field, value in values.items():
         setattr(appointment, field, value)
 

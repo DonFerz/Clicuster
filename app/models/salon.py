@@ -10,7 +10,6 @@ from .enums import SalonType
 
 if TYPE_CHECKING:
     from .city import City
-    from .master import Master
     from .service import Service
     from .staff import SalonStaff
     from .user import User
@@ -49,10 +48,8 @@ class Salon(Base, TimestampMixin):
 
     owner: Mapped["User"] = relationship(back_populates="salons")
     city: Mapped["City | None"] = relationship(back_populates="salons")
-    masters: Mapped[list["Master"]] = relationship(
-        back_populates="salon", cascade="all, delete-orphan")
     services: Mapped[list["Service"]] = relationship(
         back_populates="salon", cascade="all, delete-orphan")
-    # Сотрудники точки (владелец/администраторы/мастера).
+    # Сотрудники точки (владелец, администраторы, мастера).
     staff: Mapped[list["SalonStaff"]] = relationship(
         back_populates="salon", cascade="all, delete-orphan")

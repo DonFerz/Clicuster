@@ -10,7 +10,6 @@ from .enums import UserRole
 
 if TYPE_CHECKING:
     from .appointment import Appointment
-    from .master import Master
     from .salon import Salon
     from .staff import SalonStaff
 
@@ -48,8 +47,6 @@ class User(Base, TimestampMixin):
         back_populates="owner", cascade="all, delete-orphan")
     appointments: Mapped[list["Appointment"]
                          ] = relationship(back_populates="client")
-    master_profile: Mapped["Master"] = relationship(
-        back_populates="user", uselist=False)
     # ── Добавлено 20.12.2026 (Фаза 1 MVP) ──
     # Членство в салонах: владелец/администратор/мастер. Один пользователь
     # может работать в нескольких точках — поэтому список.

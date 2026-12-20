@@ -19,13 +19,9 @@ from sqlalchemy.exc import IntegrityError
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
-    PermissionDeniedError,
     ValidationError,
 )
-from app.core.permissions import (
-    can_manage_salon,
-    get_salon_role,
-)
+from app.core.permissions import require_permission
 from app.core.scheduling import get_salon_availability
 from app.crud.salon import (
     count_salons,
@@ -48,7 +44,7 @@ from app.dependencies import (
     DbSession,
     PaginationDep,
 )
-from app.models.enums import SalonType
+from app.models.enums import Permission, SalonType
 from app.models.salon import Salon
 from app.models.user import User
 from app.schemas import (
@@ -79,13 +75,8 @@ async def _ensure_can_edit(
     salon: Salon,
     user: User,
 ) -> None:
-    """Пускает владельца или администратора салона. Иначе 403."""
-    role = await get_salon_role(db, user, salon)
-    if can_manage_salon(role):
-        return
-    raise PermissionDeniedError(
-        "Only salon owner or salon admin can modify this salon"
-    )
+    """Пускает сотрудника с правом ``salon.manage``. Иначе 403."""
+    await require_permission(db, user, salon, Permission.SALON_MANAGE)
 
 
 # ─────────── Публичные: список и один ───────────
@@ -313,7 +304,9 @@ async def delete_existing_salon(
     if salon is None:
         raise NotFoundError.by_id("Salon", salon_id)
 
-    await _ensure_can_edit(db, salon, current_user)
+    await require_permission(
+        db, current_user, salon, Permission.SALON_DELETE
+    )
 
     try:
         await delete_salon_crud(db, salon)

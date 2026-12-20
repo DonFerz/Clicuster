@@ -61,7 +61,7 @@ AppointmentId = Annotated[
 )
 async def list_slots(
     db: DbSession,
-    master_id: Annotated[int, Query(ge=1, description="Мастер")],
+    staff_id: Annotated[int, Query(ge=1, description="Исполнитель")],
     service_id: Annotated[int, Query(ge=1, description="Услуга")],
     date_from: Annotated[
         date | None,
@@ -83,7 +83,7 @@ async def list_slots(
     """
     return await get_available_slots(
         db,
-        master_id=master_id,
+        staff_id=staff_id,
         service_id=service_id,
         date_from=date_from,
         date_to=date_to,
@@ -129,8 +129,8 @@ async def list_appointments(
     client_id: Annotated[
         int | None, Query(ge=1, description="Фильтр по клиенту")
     ] = None,
-    master_id: Annotated[
-        int | None, Query(ge=1, description="Фильтр по мастеру")
+    staff_id: Annotated[
+        int | None, Query(ge=1, description="Фильтр по исполнителю")
     ] = None,
     salon_id: Annotated[
         int | None, Query(ge=1, description="Фильтр по салону")
@@ -160,7 +160,7 @@ async def list_appointments(
         skip=pagination.skip,
         limit=pagination.limit,
         client_id=client_id,
-        master_id=master_id,
+        staff_id=staff_id,
         salon_id=salon_id,
         status=status_filter,
         date_from=date_from,
@@ -171,7 +171,7 @@ async def list_appointments(
             db,
             current_user,
             client_id=client_id,
-            master_id=master_id,
+            staff_id=staff_id,
             salon_id=salon_id,
             status=status_filter,
             date_from=date_from,

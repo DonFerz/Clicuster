@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from app.tests.utils import (
     DEFAULT_PASSWORD,
     attach_service,
-    create_master,
+    create_executor,
     create_salon,
     create_service,
     login,
@@ -36,7 +36,7 @@ async def _setup(client: AsyncClient, *, duration: int = 60):
     service = await create_service(
         client, owner["headers"], salon["id"], duration_minutes=duration
     )
-    master = await create_master(client, owner["headers"], salon["id"])
+    master = await create_executor(client, owner["headers"], salon["id"])
     await attach_service(client, owner["headers"], master["id"], service["id"])
     return owner, salon, service, master
 
@@ -87,7 +87,7 @@ async def test_owner_replaces_schedule_with_break(client: AsyncClient) -> None:
     slots = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": _service["id"],
             "date_from": _next_weekday(1).isoformat(),
             "date_to": _next_weekday(1).isoformat(),
@@ -189,7 +189,7 @@ async def test_slots_respect_working_hours(client: AsyncClient) -> None:
     response = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": day.isoformat(),
             "date_to": day.isoformat(),
@@ -226,7 +226,7 @@ async def test_slots_exclude_break(client: AsyncClient) -> None:
     response = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": day.isoformat(),
             "date_to": day.isoformat(),
@@ -259,7 +259,7 @@ async def test_slots_exclude_existing_appointment(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": start.isoformat(),
         },
@@ -269,7 +269,7 @@ async def test_slots_exclude_existing_appointment(client: AsyncClient) -> None:
     response = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": day.isoformat(),
             "date_to": day.isoformat(),
@@ -300,7 +300,7 @@ async def test_booking_outside_schedule_rejected(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": late.isoformat(),
         },
@@ -327,7 +327,7 @@ async def test_booking_on_day_off_rejected(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": start.isoformat(),
         },
@@ -367,7 +367,7 @@ async def test_time_off_blocks_slots_and_booking(client: AsyncClient) -> None:
     slots = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": day.isoformat(),
             "date_to": day.isoformat(),
@@ -383,7 +383,7 @@ async def test_time_off_blocks_slots_and_booking(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": start.isoformat(),
         },
@@ -423,7 +423,7 @@ async def test_time_off_delete_restores_slots(client: AsyncClient) -> None:
     slots = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": day.isoformat(),
             "date_to": day.isoformat(),
@@ -438,7 +438,7 @@ async def test_slots_period_validation(client: AsyncClient) -> None:
     too_long = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": "2030-01-01",
             "date_to": "2030-06-01",
@@ -449,7 +449,7 @@ async def test_slots_period_validation(client: AsyncClient) -> None:
     reversed_period = await client.get(
         "/api/v1/appointments/slots",
         params={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "date_from": "2030-05-01",
             "date_to": "2030-01-01",
@@ -462,7 +462,7 @@ async def test_slots_unknown_master_returns_404(client: AsyncClient) -> None:
     _owner, _salon, service, _master = await _setup(client)
     response = await client.get(
         "/api/v1/appointments/slots",
-        params={"master_id": 999999, "service_id": service["id"]},
+        params={"staff_id": 999999, "service_id": service["id"]},
     )
     assert response.status_code == 404
 
@@ -473,7 +473,7 @@ async def test_slots_service_not_provided_by_master(client: AsyncClient) -> None
 
     response = await client.get(
         "/api/v1/appointments/slots",
-        params={"master_id": master["id"], "service_id": extra["id"]},
+        params={"staff_id": master["id"], "service_id": extra["id"]},
     )
     assert response.status_code == 422
 
@@ -495,7 +495,7 @@ async def test_schedule_empty_blocks_all_booking(client: AsyncClient) -> None:
         "/api/v1/appointments",
         headers=client_user["headers"],
         json={
-            "master_id": master["id"],
+            "staff_id": master["id"],
             "service_id": service["id"],
             "start_time": start.isoformat(),
         },

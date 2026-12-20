@@ -18,11 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.appointment import Appointment
 from app.models.enums import RecordStatus
-from app.models.master import Master
 from app.models.salon import Salon
 from app.models.service import Service
+from app.models.staff import SalonStaff
 from app.models.user import User
-from app.schemas.analytics import AnalyticsSummary, MasterLoad
+from app.schemas.analytics import AnalyticsSummary, StaffLoad
 
 
 def _period_bounds(
@@ -62,7 +62,7 @@ async def get_analytics_summary(
     start, end = _period_bounds(salon, date_from, date_to)
 
     base_filters = (
-        Master.salon_id == salon.id,
+        SalonStaff.salon_id == salon.id,
         Appointment.start_time >= start,
         Appointment.start_time < end,
     )
@@ -71,7 +71,7 @@ async def get_analytics_summary(
     status_rows = await database.execute(
         select(Appointment.status, func.count())
         .select_from(Appointment)
-        .join(Master, Master.id == Appointment.master_id)
+        .join(SalonStaff, SalonStaff.id == Appointment.staff_id)
         .where(*base_filters)
         .group_by(Appointment.status)
     )
@@ -86,7 +86,7 @@ async def get_analytics_summary(
             await database.execute(
                 select(func.coalesce(func.sum(Service.price), 0))
                 .select_from(Appointment)
-                .join(Master, Master.id == Appointment.master_id)
+                .join(SalonStaff, SalonStaff.id == Appointment.staff_id)
                 .join(Service, Service.id == Appointment.service_id)
                 .where(
                     *base_filters,
@@ -102,7 +102,7 @@ async def get_analytics_summary(
             await database.execute(
                 select(func.count(func.distinct(Appointment.client_id)))
                 .select_from(Appointment)
-                .join(Master, Master.id == Appointment.master_id)
+                .join(SalonStaff, SalonStaff.id == Appointment.staff_id)
                 .where(*base_filters)
             )
         ).scalar_one()
@@ -114,8 +114,8 @@ async def get_analytics_summary(
             Appointment.client_id.label("client_id"),
             func.min(Appointment.start_time).label("first_at"),
         )
-        .join(Master, Master.id == Appointment.master_id)
-        .where(Master.salon_id == salon.id)
+        .join(SalonStaff, SalonStaff.id == Appointment.staff_id)
+        .where(SalonStaff.salon_id == salon.id)
         .group_by(Appointment.client_id)
         .subquery()
     )
@@ -135,7 +135,7 @@ async def get_analytics_summary(
     # ── Загрузка по мастерам ──
     load_rows = await database.execute(
         select(
-            Master.id,
+            SalonStaff.id,
             User.full_name,
             func.count(Appointment.id),
             func.coalesce(
@@ -151,28 +151,28 @@ async def get_analytics_summary(
                 0,
             ),
         )
-        .select_from(Master)
-        .join(User, User.id == Master.user_id)
+        .select_from(SalonStaff)
+        .join(User, User.id == SalonStaff.user_id)
         .outerjoin(
             Appointment,
-            (Appointment.master_id == Master.id)
+            (Appointment.staff_id == SalonStaff.id)
             & (Appointment.start_time >= start)
             & (Appointment.start_time < end),
         )
         .outerjoin(Service, Service.id == Appointment.service_id)
-        .where(Master.salon_id == salon.id)
-        .group_by(Master.id, User.full_name)
-        .order_by(Master.id)
+        .where(SalonStaff.salon_id == salon.id)
+        .group_by(SalonStaff.id, User.full_name)
+        .order_by(SalonStaff.id)
     )
 
-    load_by_master = [
-        MasterLoad(
-            master_id=master_id,
-            master_name=name,
+    load_by_staff = [
+        StaffLoad(
+            staff_id=staff_id,
+            staff_name=name,
             appointments=int(appointments),
             revenue=int(revenue_value),
         )
-        for master_id, name, appointments, revenue_value in load_rows.all()
+        for staff_id, name, appointments, revenue_value in load_rows.all()
     ]
 
     return AnalyticsSummary(
@@ -188,7 +188,7 @@ async def get_analytics_summary(
         revenue=revenue,
         unique_clients=unique_clients,
         new_clients=new_clients,
-        load_by_master=load_by_master,
+        load_by_staff=load_by_staff,
     )
 
 

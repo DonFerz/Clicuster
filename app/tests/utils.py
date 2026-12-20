@@ -92,16 +92,20 @@ async def create_service(
     return response.json()
 
 
-async def create_master(
+async def create_executor(
     client: AsyncClient, headers: dict, salon_id: int, **overrides
 ) -> dict:
+    """Создаёт исполнителя (сотрудник + график, без услуг).
+
+    ОБНОВЛЕНО 21.12.2026: ``masters`` слита в ``salon_staff``; поле
+    ``position`` больше не передаётся.
+    """
     payload = {
-        "full_name": "Master Test",
-        "email": unique_email("master"),
+        "full_name": "Executor Test",
+        "email": unique_email("executor"),
         "phone": "+79990000002",
         "password": DEFAULT_PASSWORD,
         "salon_id": salon_id,
-        "position": "master",
     }
     payload.update(overrides)
     response = await client.post(
@@ -114,11 +118,15 @@ async def create_master(
     return data
 
 
+#: Алиас для старых тестов: «мастер» = исполнитель.
+create_master = create_executor
+
+
 async def attach_service(
-    client: AsyncClient, headers: dict, master_id: int, service_id: int
+    client: AsyncClient, headers: dict, staff_id: int, service_id: int
 ) -> None:
     response = await client.post(
-        f"/api/v1/masters/{master_id}/services/{service_id}", headers=headers
+        f"/api/v1/masters/{staff_id}/services/{service_id}", headers=headers
     )
     assert response.status_code == 204, response.text
 
@@ -127,13 +135,17 @@ async def create_appointment(
     client: AsyncClient,
     headers: dict,
     *,
-    master_id: int,
+    staff_id: int,
     service_id: int,
     start_time: datetime | None = None,
     **overrides,
 ) -> dict:
+    """Создаёт запись.
+
+    ОБНОВЛЕНО 21.12.2026: поле API — ``staff_id`` (вместо ``master_id``).
+    """
     payload = {
-        "master_id": master_id,
+        "staff_id": staff_id,
         "service_id": service_id,
         "start_time": (start_time or future_start()).isoformat(),
     }
@@ -176,7 +188,8 @@ async def create_staff(
     headers: dict,
     salon_id: int,
     *,
-    position: str = "admin",
+    template: str = "admin",
+    permissions: list[str] | None = None,
     email: str | None = None,
     password: str = DEFAULT_PASSWORD,
     full_name: str = "Staff Test",
@@ -184,7 +197,8 @@ async def create_staff(
 ) -> dict:
     """Создаёт сотрудника салона (владелец вызывает POST /staff).
 
-    ДОБАВЛЕНО 20.12.2026 (Фаза 1 MVP).
+    ОБНОВЛЕНО 21.12.2026: вместо ``position`` — шаблон прав ``template``
+    (owner/admin/master) или явный список ``permissions``.
     """
     payload = {
         "full_name": full_name,
@@ -192,8 +206,10 @@ async def create_staff(
         "phone": phone,
         "password": password,
         "salon_id": salon_id,
-        "position": position,
+        "template": template,
     }
+    if permissions is not None:
+        payload["permissions"] = permissions
     response = await client.post(
         "/api/v1/staff", json=payload, headers=headers
     )

@@ -12,11 +12,11 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 
-class MasterLoad(BaseModel):
-    """Загрузка одного мастера за период."""
+class StaffLoad(BaseModel):
+    """Загрузка одного исполнителя за период."""
 
-    master_id: int
-    master_name: str
+    staff_id: int
+    staff_name: str
     appointments: int
     revenue: int
 
@@ -41,7 +41,7 @@ class AnalyticsSummary(BaseModel):
     unique_clients: int
     new_clients: int
 
-    load_by_master: list[MasterLoad]
+    load_by_staff: list[StaffLoad]
 
 
-__all__ = ["AnalyticsSummary", "MasterLoad"]
+__all__ = ["AnalyticsSummary", "StaffLoad"]
