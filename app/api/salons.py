@@ -1,24 +1,35 @@
 """HTTP-роутер салонов.
 
-АКТУАЛЬНО на 26.11.2026:
-  • публичный GET /salons теперь отдаёт только активные салоны (раньше
-    закрытые салоны «светились» в каталоге);
-  • добавлен заголовок X-Total-Count для пагинации;
-  • DELETE /salons/{id} при связанных записях возвращал 500 — теперь 409;
-  • «мои салоны» отдают и активные, и закрытые (владельцу нужно их видеть);
-  • проверка прав на изменение вынесена в отдельный хелпер и используется
-    всеми методами.
+ОБНОВЛЕНО 20.12.2026 (Фаза 1 MVP):
+  • каталог фильтруется по городу, типу и поисковой строке;
+  • добавлен ``GET /salons/{id}/availability`` — свободные окна «по времени»
+    (кто из мастеров свободен), второй сценарий клиента;
+  • редактирование салона разрешено владельцу и администратору точки
+    (``salon_staff``), а не только владельцу;
+  • при создании проверяется существование города.
 """
 
 import logging
+from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Response, status
+from fastapi import APIRouter, Path, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 
-from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
+from app.core.permissions import (
+    can_manage_salon,
+    get_salon_role,
+)
+from app.core.scheduling import get_salon_availability
 from app.crud.salon import (
     count_salons,
+    get_city_or_none,
     get_salon,
     get_salons,
     get_salons_by_owner,
@@ -37,10 +48,11 @@ from app.dependencies import (
     DbSession,
     PaginationDep,
 )
-from app.models.enums import UserRole
+from app.models.enums import SalonType
 from app.models.salon import Salon
 from app.models.user import User
 from app.schemas import (
+    SalonAvailabilityResponse,
     SalonCreate,
     SalonRead,
     SalonUpdate,
@@ -62,14 +74,17 @@ SalonId = Annotated[
 
 # ─────────── Хелпер ───────────
 
-def _ensure_can_edit(salon: Salon, user: User) -> None:
-    """Пускает владельца салона или админа. Иначе 403."""
-    if user.role == UserRole.ADMIN:
-        return
-    if salon.owner_id == user.id:
+async def _ensure_can_edit(
+    db: DbSession,
+    salon: Salon,
+    user: User,
+) -> None:
+    """Пускает владельца или администратора салона. Иначе 403."""
+    role = await get_salon_role(db, user, salon)
+    if can_manage_salon(role):
         return
     raise PermissionDeniedError(
-        "Only salon owner or admin can modify this salon"
+        "Only salon owner or salon admin can modify this salon"
     )
 
 
@@ -78,22 +93,47 @@ def _ensure_can_edit(salon: Salon, user: User) -> None:
 @router.get(
     "",
     response_model=list[SalonRead],
-    summary="Список салонов",
+    summary="Список салонов (каталог)",
 )
 async def list_salons(
     db: DbSession,
     pagination: PaginationDep,
     response: Response,
+    city_id: Annotated[
+        int | None,
+        Query(ge=1, description="Фильтр по городу"),
+    ] = None,
+    type_filter: Annotated[
+        SalonType | None,
+        Query(alias="type", description="Тип заведения"),
+    ] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=120, description="Поиск по названию и адресу"),
+    ] = None,
 ) -> list[Salon]:
-    """Публичный список активных салонов с пагинацией."""
+    """Публичный каталог активных салонов.
+
+    Клиент выбирает город, затем заведение. Поиск ``q`` — по названию
+    и адресу без учёта регистра.
+    """
     salons = await get_salons(
         db,
         skip=pagination.skip,
         limit=pagination.limit,
         is_active=True,
+        city_id=city_id,
+        salon_type=type_filter,
+        query=q,
     )
     response.headers["X-Total-Count"] = str(
-        await count_salons(db, is_active=True)
+        await count_salons(
+            db,
+            is_active=True,
+            city_id=city_id,
+            salon_type=type_filter,
+            query=q,
+        )
     )
     return list(salons)
 
@@ -119,6 +159,41 @@ async def list_my_salons(
         await count_salons(db, owner_id=current_user.id)
     )
     return list(salons)
+
+
+# ─────────── Свободные окна по времени ───────────
+# ВАЖНО: объявлен ДО /{salon_id}, иначе «availability» попадёт в path-параметр.
+
+@router.get(
+    "/{salon_id}/availability",
+    response_model=SalonAvailabilityResponse,
+    summary="Свободные окна салона по времени",
+)
+async def salon_availability(
+    salon_id: SalonId,
+    db: DbSession,
+    service_id: Annotated[int, Query(ge=1, description="Услуга")],
+    date_from: Annotated[
+        date | None,
+        Query(description="Первый день периода (по умолчанию сегодня)"),
+    ] = None,
+    date_to: Annotated[
+        date | None,
+        Query(description="Последний день периода (по умолчанию +6 дней)"),
+    ] = None,
+) -> SalonAvailabilityResponse:
+    """Слоты салона с указанием свободных мастеров.
+
+    Сценарий клиента «удобное время — не важно к кому»: для каждого времени
+    возвращается список мастеров, у которых оно свободно.
+    """
+    return await get_salon_availability(
+        db,
+        salon_id=salon_id,
+        service_id=service_id,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
 
 # ВАЖНО: все статические пути (/my, /featured, ...) должны быть
@@ -155,9 +230,17 @@ async def create_new_salon(
 ) -> Salon:
     """Создаёт салон. Текущий пользователь становится его владельцем.
 
-    Бизнес-ограничения (роль пользователя, лимит салонов на одного
-    владельца) — забота CRUD-слоя/сервиса; роутер их не дублирует.
+    Владелец автоматически получает членство ``owner`` в ``salon_staff``,
+    поэтому сразу видит точку в кабинете сотрудника.
     """
+    if data.city_id is not None:
+        city = await get_city_or_none(db, data.city_id)
+        if city is None:
+            raise ValidationError(
+                "City not found",
+                fields={"city_id": "unknown city"},
+            )
+
     salon = await create_salon_crud(db, data, owner_id=current_user.id)
     logger.info(
         "Salon created: id=%s owner_id=%s by user_id=%s",
@@ -173,7 +256,7 @@ async def create_new_salon(
 @router.patch(
     "/{salon_id}",
     response_model=SalonRead,
-    summary="Обновить салон (владелец или админ)",
+    summary="Обновить салон (владелец или администратор)",
 )
 async def update_existing_salon(
     salon_id: SalonId,
@@ -181,12 +264,20 @@ async def update_existing_salon(
     db: DbSession,
     current_user: CurrentUser,
 ) -> Salon:
-    """Обновляет салон. Доступно владельцу или админу."""
+    """Обновляет салон. Доступно владельцу или администратору точки."""
     salon = await get_salon(db, salon_id)
     if salon is None:
         raise NotFoundError.by_id("Salon", salon_id)
 
-    _ensure_can_edit(salon, current_user)
+    await _ensure_can_edit(db, salon, current_user)
+
+    if data.city_id is not None:
+        city = await get_city_or_none(db, data.city_id)
+        if city is None:
+            raise ValidationError(
+                "City not found",
+                fields={"city_id": "unknown city"},
+            )
 
     updated = await update_salon_crud(db, salon, data)
     logger.info(
@@ -214,16 +305,15 @@ async def delete_existing_salon(
     Если в салоне есть записи (appointments), удаление отклоняется с 409 —
     историю визитов нельзя потерять случайно.
     """
-    # ВАЖНО (проверено 26.11.2026): id сохраняется заранее — после rollback ORM-объект
-    # current_user просрочен, и обращение к нему в логе давало MissingGreenlet
-    # (500 вместо 409 при удалении салона с записями).
+    # id сохраняется заранее: после rollback ORM-объект current_user
+    # просрочен, и обращение к нему в логе давало MissingGreenlet.
     actor_id = current_user.id
 
     salon = await get_salon(db, salon_id)
     if salon is None:
         raise NotFoundError.by_id("Salon", salon_id)
 
-    _ensure_can_edit(salon, current_user)
+    await _ensure_can_edit(db, salon, current_user)
 
     try:
         await delete_salon_crud(db, salon)
@@ -241,7 +331,7 @@ async def delete_existing_salon(
     logger.info(
         "Salon deleted: id=%s by user_id=%s",
         salon_id,
-        current_user.id,
+        actor_id,
     )
 
 
