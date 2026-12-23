@@ -17,17 +17,18 @@ import asyncio
 from datetime import datetime, time, timedelta, timezone
 
 from app.core.appointments import create_booking
-from app.crud.master import (
-    add_service_to_master,
-    create_master,
-    get_master_by_user_id,
-    get_master_with_services,
-)
 from app.crud.salon import create_salon, get_salons_by_owner
 from app.crud.service import create_service
+from app.crud.staff import (
+    add_service_to_staff,
+    create_executor,
+    get_staff_by_user_id,
+    get_staff_with_services,
+)
 from app.crud.user import create_user, get_user_by_email
 from app.database import async_session_maker, dispose_engine
-from app.models.enums import MasterPosition, SalonType, UserRole
+from app.models.enums import SalonType, UserRole
+from app.models.staff import SalonStaff
 from app.schemas.appointment import AppointmentCreate
 from app.schemas.master import MasterCreate
 from app.schemas.salon import SalonCreate
@@ -106,14 +107,13 @@ async def _seed() -> int:
             services.append(service)
             print(f"Услуга: id={service.id} «{service.name}»")
 
+        # ОБНОВЛЕНО 21.12.2026: «мастер» = сотрудник-исполнитель (salon_staff).
         master_user = await get_user_by_email(db, MASTER_EMAIL)
-        master = None
+        executor: SalonStaff | None = None
         if master_user is not None:
-            # ДОБАВЛЕНО: явная функция поиска профиля по пользователю,
-            # вместо перебора всех мастеров.
-            master = await get_master_by_user_id(db, master_user.id)
-        if master is None:
-            master = await create_master(
+            executor = await get_staff_by_user_id(db, master_user.id)
+        if executor is None:
+            executor = await create_executor(
                 db,
                 MasterCreate(
                     email=MASTER_EMAIL,
@@ -121,16 +121,20 @@ async def _seed() -> int:
                     phone="+70000000004",
                     password=DEMO_PASSWORD,
                     salon_id=salon.id,
-                    position=MasterPosition.TOP_MASTER,
                     description="Демо-мастер",
                 ),
             )
-            print(f"Мастер создан: id={master.id}")
+            print(f"Исполнитель создан: id={executor.id}")
 
-        master = await get_master_with_services(db, master.id)
+        # Перезагружаем с услугами; функция может вернуть None, поэтому
+        # явно проверяем — иначе Pylance/mypy видят «SalonStaff | None».
+        executor = await get_staff_with_services(db, executor.id)
+        if executor is None:
+            raise RuntimeError("Не удалось загрузить исполнителя с услугами")
+
         for service in services:
-            await add_service_to_master(db, master, service)
-        print("Услуги привязаны к мастеру")
+            await add_service_to_staff(db, executor, service)
+        print("Услуги привязаны к исполнителю")
 
         tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
         start_time = datetime.combine(
@@ -141,7 +145,7 @@ async def _seed() -> int:
                 db,
                 owner,
                 AppointmentCreate(
-                    master_id=master.id,
+                    staff_id=executor.id,
                     service_id=services[0].id,
                     client_id=client.id,
                     start_time=start_time,

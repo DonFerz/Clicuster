@@ -144,7 +144,7 @@ async def test_executor_manages_own_schedule(client: AsyncClient) -> None:
     assert ok.status_code == 200, ok.text
 
     # Но не к чужому: нужен schedule.all.
-    second = await create_executor(client, owner["headers"], owner and _salon["id"])
+    second = await create_executor(client, owner["headers"], _salon["id"])
     denied = await client.put(
         f"/api/v1/masters/{second['id']}/schedule",
         headers=executor_headers,

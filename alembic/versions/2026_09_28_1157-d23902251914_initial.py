@@ -120,3 +120,11 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_users_email'), table_name='users')
     op.drop_table('users')
     # ### end Alembic commands ###
+
+    # ДОБАВЛЕНО 21.12.2026: drop_table не удаляет enum-типы PostgreSQL.
+    # Без этого цикл `downgrade base` → `upgrade head` (так работает CI)
+    # падал на CREATE TYPE ... "уже существует".
+    op.execute("DROP TYPE IF EXISTS userrole")
+    op.execute("DROP TYPE IF EXISTS salontype")
+    op.execute("DROP TYPE IF EXISTS masterposition")
+    op.execute("DROP TYPE IF EXISTS recordstatus")

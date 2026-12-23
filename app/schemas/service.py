@@ -22,7 +22,7 @@ _MAX_DURATION_MINUTES = 24 * 60
 
 class ServiceBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = Field(None, max_length=500)
+    description: Optional[str] = Field(default=None, max_length=500)
     price: int = Field(..., ge=0, description="Цена в копейках/центах")
     duration_minutes: int = Field(..., gt=0, le=_MAX_DURATION_MINUTES)
     salon_id: int = Field(..., ge=1)
@@ -46,9 +46,9 @@ class ServiceCreate(ServiceBase):
 class ServiceUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: Optional[str] = Field(None, min_length=1, max_length=255)
-    description: Optional[str] = Field(None, max_length=500)
-    price: Optional[int] = Field(None, ge=0)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = Field(default=None, max_length=500)
+    price: Optional[int] = Field(default=None, ge=0)
     duration_minutes: Optional[int] = Field(
         None, gt=0, le=_MAX_DURATION_MINUTES
     )

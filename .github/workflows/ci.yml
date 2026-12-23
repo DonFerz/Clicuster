@@ -45,7 +45,13 @@ jobs:
         run: ruff check app alembic scripts
 
       - name: Mypy
-        run: mypy app
+        run: mypy app scripts
+
+      # ДОБАВЛЕНО 21.12.2026: проверка Pyright (движок Pylance в VS Code).
+      # Именно эти ошибки видел разработчик в редакторе, а mypy их пропускал
+      # (например, Optional без проверки). --pythonpath: в CI нет .venv.
+      - name: Pyright (Pylance)
+        run: npx --yes pyright@1.1.390 --pythonpath "$(which python)"
 
   tests:
     name: Tests (PostgreSQL)

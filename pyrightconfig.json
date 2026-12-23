@@ -1,0 +1,16 @@
+{
+  "//": "Настройки Pylance/Pyright. ОБНОВЛЕНО 21.12.2026: единая конфигурация, чтобы редактор и CLI показывали одинаковые ошибки.",
+  "include": ["app", "scripts", "alembic"],
+  "exclude": ["**/__pycache__", ".venv", "venv", "alembic/versions"],
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard",
+  "reportMissingTypeStubs": "none",
+  "reportMissingImports": "error",
+  "reportAttributeAccessIssue": "error",
+  "reportArgumentType": "error",
+  "reportCallIssue": "error",
+  "reportReturnType": "error",
+  "reportAssignmentType": "error"
+}

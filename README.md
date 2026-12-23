@@ -206,13 +206,26 @@ alembic downgrade -1
 | `GET` | `/staff/salon/{id}/schedule` | записи на день (сетка расписания) |
 | `GET` | `/staff/salon/{id}/analytics` | сводка (только владелец) |
 
-Роли внутри салона (`salon_staff.position`):
+Права сотрудника (`salon_staff.permissions`) — владелец выдаёт и забирает
+индивидуально через `PATCH /staff/{id}`:
 
-| Роль | Права |
+| Право | Что разрешает |
 |---|---|
-| `owner` | всё: персонал, аналитика, настройки, все записи |
-| `admin` | все записи всех мастеров, расписание, услуги, клиенты; без аналитики и управления персоналом |
-| `master` | только свои записи и свои клиенты |
+| `appointments.view_all` | записи всех исполнителей точки |
+| `appointments.manage` | создавать/переносить/менять статус/удалять |
+| `appointments.mark_paid` | отмечать оплату |
+| `clients.view` | клиенты с телефонами |
+| `schedule.own` | свой график |
+| `schedule.all` | графики всех исполнителей |
+| `services.manage` | услуги салона |
+| `staff.manage` | персонал и выдача прав |
+| `analytics.view` | аналитика |
+| `salon.manage` | настройки салона |
+| `salon.delete` | удаление салона |
+
+Шаблоны при создании (`POST /staff`, поле `template`):
+`owner` — все права; `admin` — всё кроме `staff.manage` / `analytics.view` /
+`salon.delete`; `master` — `schedule.own` + `clients.view`.
 
 ### Записи
 
